@@ -4,647 +4,796 @@ __generated_with = "0.25.2"
 app = marimo.App(width="medium")
 
 with app.setup:
+    import random
     from collections.abc import Callable, Iterable
-    from io import BytesIO
+    from itertools import pairwise
     from math import isfinite
     from os import getenv
-    from pathlib import Path
     from tempfile import TemporaryDirectory
     from time import perf_counter
     from typing import overload
 
     import marimo as mo
     import matplotlib.pyplot as plt
-    import numpy as np
     import torch
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.axes import Axes
     from matplotlib.figure import Figure
-    from numpy.typing import NDArray
     from torch import Tensor, nn
     from torch.optim import Optimizer
+    from torch.optim.lr_scheduler import CosineAnnealingLR
     from torchvision.datasets import CIFAR100
     from torchvision.datasets.utils import download_and_extract_archive
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _():
     mo.md(r"""
-    # Лабораторная работа № 2. Стохастическая оптимизация
+    # Лабораторная работа № 2. Стохастические методы оптимизации
 
-    **Вариант 7.** Сравниваем SGD, SGD с инерцией, Adam и AdamW на функции Леви
-    и при обучении свёрточной сети на CIFAR-100. Вторая часть измеряет качество
-    обобщения на независимых выборках.
+    **НСГО, вариант 7:** функция Леви, начальная точка $(2,2)$;
+    CIFAR-100 (подвыборка), свёрточная нейронная сеть.
+    Дополнительная задача — сравнение качества обобщения.
 
-    При обучении минимизируется эмпирический риск (2.3). Для оценки его градиента
-    используем среднее по мини-пакету (2.4). Это уменьшает стоимость шага.
-    При равномерном отборе оценка несмещённая, а при увеличении пакета её
-    дисперсия уменьшается. В опыте с функцией двух переменных берём точный градиент.
+    # Задание 1
+
+    Зафиксировать случайность и реализовать SGD, SGD с инерцией, Adam и AdamW.
+
+    Обучение минимизирует эмпирический риск (2.3):
+    $L(\theta)=N^{-1}\sum_i\ell(f_\theta(x_i),y_i)$.
+    В (2.4) полный градиент заменяется средним по мини-пакету.
+    При равномерном выборе объектов эта оценка несмещённая;
+    увеличение пакета уменьшает её дисперсию.
+
+    В SGD используются (2.5), а при инерции — (2.6)–(2.7):
+    $u_{t+1}=\gamma u_t+g_t$, $\theta_{t+1}=\theta_t-\eta u_{t+1}$.
+    При $\gamma=0$ это обычный SGD. Инерция накапливает согласованные
+    направления градиента и помогает проходить пологие участки.
+
+    В Adam моменты обновляются по (2.8)–(2.9), корректируются
+    по (2.10)–(2.11), затем применяется (2.12):
+    $\theta_{t+1}=\theta_t-\eta\widehat m/(\sqrt{\widehat v}+\varepsilon)$.
+    AdamW дополнительно умножает прежние веса на $1-\eta\lambda$
+    по (2.14) из §1.5. При $\lambda=0$ эта реализация даёт Adam.
+    В отличие от $L_2$-штрафа (2.13), затухание не входит в моменты градиента.
     """)
-    return
 
 
 @app.cell
 def _():
     seed: int = 42
-    device: torch.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    cpu_threads: int = min(4, torch.get_num_threads())
-    torch.set_num_threads(cpu_threads)
-    steps_2d: int = 300
+    momentum: float = 0.9
+    betas: tuple[float, float] = (0.9, 0.999)
+    epsilon: float = 1e-8
+    adamw_decay: float = 0.01
+    return adamw_decay, betas, epsilon, momentum, seed
+
+
+@app.cell
+def _(seed: int):
+    random.seed(seed)
+    torch.manual_seed(seed)
+    torch.set_num_threads(min(4, torch.get_num_threads()))
+    torch.use_deterministic_algorithms(True)
+    device: torch.device = torch.device("mps")
+    mo.md(
+        f"Seed: **{seed}**. Вычисления: **{device}**, одинаковые веса и порядок пакетов во всех сравниваемых прогонах."
+    )
+    return (device,)
+
+
+@app.cell
+def _():
+    class CustomSGD(Optimizer):
+        """SGD по (2.5) и Momentum по (2.6)–(2.7); L2 по (2.13)."""
+
+        def __init__(
+            self,
+            params: Iterable[Tensor],
+            lr: float,
+            momentum: float = 0.0,
+            weight_decay: float = 0.0,
+        ) -> None:
+            """Принять параметры, шаг, инерцию и коэффициент L2-штрафа."""
+            super().__init__(
+                params, {"lr": lr, "momentum": momentum, "weight_decay": weight_decay}
+            )
+
+        @overload
+        def step(self, closure: None = None) -> None: ...
+
+        @overload
+        def step(self, closure: Callable[[], float]) -> float: ...
+
+        @torch.no_grad()
+        def step(self, closure: Callable[[], float] | None = None) -> float | None:
+            """Обновить веса по (2.5)–(2.7), с L2 по (2.13).
+
+            Args:
+                closure: Необязательное вычисление функции потерь.
+
+            Returns:
+                Значение closure либо None.
+            """
+            loss: float | None = None
+            if closure is not None:
+                with torch.enable_grad():
+                    loss = closure()
+            for group in self.param_groups:
+                rate: float = group["lr"]
+                gamma: float = group["momentum"]
+                decay: float = group["weight_decay"]
+                parameters: list[Tensor] = group["params"]
+                for parameter in parameters:
+                    gradient: Tensor | None = parameter.grad
+                    if gradient is None:
+                        continue
+                    if decay != 0.0:
+                        gradient = gradient.add(parameter, alpha=decay)
+                    if gamma != 0.0:
+                        if "velocity" not in self.state[parameter]:
+                            self.state[parameter]["velocity"] = torch.zeros_like(
+                                parameter
+                            )
+                        velocity: Tensor = self.state[parameter]["velocity"]
+                        velocity.mul_(gamma).add_(gradient)
+                        gradient = velocity
+                    parameter.add_(gradient, alpha=-rate)
+            return loss
+
+    class CustomAdamW(Optimizer):
+        """Adam по (2.8)–(2.12), AdamW по (2.14) из §1.5."""
+
+        def __init__(
+            self,
+            params: Iterable[Tensor],
+            lr: float,
+            betas: tuple[float, float],
+            eps: float,
+            weight_decay: float,
+        ) -> None:
+            """Принять веса, шаг, коэффициенты моментов, ε и затухание."""
+            super().__init__(
+                params,
+                {"lr": lr, "betas": betas, "eps": eps, "weight_decay": weight_decay},
+            )
+
+        @overload
+        def step(self, closure: None = None) -> None: ...
+
+        @overload
+        def step(self, closure: Callable[[], float]) -> float: ...
+
+        @torch.no_grad()
+        def step(self, closure: Callable[[], float] | None = None) -> float | None:
+            """Выполнить шаг по (2.8)–(2.12) и (2.14) из §1.5.
+
+            Args:
+                closure: Необязательное вычисление функции потерь.
+
+            Returns:
+                Значение closure либо None. При нулевом затухании получается Adam.
+            """
+            loss: float | None = None
+            if closure is not None:
+                with torch.enable_grad():
+                    loss = closure()
+            for group in self.param_groups:
+                rate: float = group["lr"]
+                beta1: float = group["betas"][0]
+                beta2: float = group["betas"][1]
+                eps: float = group["eps"]
+                decay: float = group["weight_decay"]
+                parameters: list[Tensor] = group["params"]
+                for parameter in parameters:
+                    gradient: Tensor | None = parameter.grad
+                    if gradient is None:
+                        continue
+                    if not self.state[parameter]:
+                        self.state[parameter]["step"] = 0
+                        self.state[parameter]["first"] = torch.zeros_like(parameter)
+                        self.state[parameter]["second"] = torch.zeros_like(parameter)
+                    self.state[parameter]["step"] += 1
+                    step: int = self.state[parameter]["step"]
+                    first: Tensor = self.state[parameter]["first"]
+                    second: Tensor = self.state[parameter]["second"]
+                    first.mul_(beta1).add_(gradient, alpha=1.0 - beta1)
+                    second.mul_(beta2).addcmul_(gradient, gradient, value=1.0 - beta2)
+                    corrected_first: Tensor = first / (1.0 - beta1**step)
+                    corrected_second: Tensor = second / (1.0 - beta2**step)
+                    parameter.mul_(1.0 - rate * decay)
+                    parameter.addcdiv_(
+                        corrected_first, corrected_second.sqrt().add_(eps), value=-rate
+                    )
+            return loss
+
+    return CustomAdamW, CustomSGD
+
+
+@app.cell
+def _(
+    CustomAdamW,
+    CustomSGD,
+    adamw_decay: float,
+    betas: tuple[float, float],
+    epsilon: float,
+    momentum: float,
+):
+    def make_optimizer(
+        name: str, parameters: Iterable[Tensor], rate: float
+    ) -> Optimizer:
+        """Создать один из четырёх ручных оптимизаторов задания 1.
+
+        Args:
+            name: SGD, Momentum, Adam или AdamW.
+            parameters: Обучаемые тензоры.
+            rate: Скорость обучения.
+
+        Returns:
+            Оптимизатор с выбранной схемой обновления.
+        """
+        if name in ("SGD", "Momentum"):
+            return CustomSGD(parameters, rate, momentum if name == "Momentum" else 0.0)
+        if name in ("Adam", "AdamW"):
+            return CustomAdamW(
+                parameters,
+                rate,
+                betas,
+                epsilon,
+                adamw_decay if name == "AdamW" else 0.0,
+            )
+        raise ValueError(f"Неизвестный оптимизатор: {name}")
+
+    return (make_optimizer,)
+
+
+@app.cell(hide_code=True)
+def _():
+    mo.md(r"""
+    **Поправка на смещение Adam.** При постоянном градиенте
+    $m_t=(1-\beta_1^t)g$, $v_t=(1-\beta_2^t)g^2$.
+    Без коррекции множитель шага составляет
+    $(1-\beta_1^t)/\sqrt{1-\beta_2^t}$ (без учёта малого $\varepsilon$).
+    При стандартных коэффициентах на первом шаге это **3.162**.
+    Поэтому утверждение упражнения §1.4 об обязательно меньшем шаге
+    некорректно: отношение двух смещённых моментов может быть больше единицы.
+
+    # Задание 2
+
+    Сравнить траектории четырёх методов на функции Леви (§5.1, пункт 7)
+    со стартом $(2,2)$, показать линии уровня и конечные значения:
+
+    $$f(x,y)=\sin^2(3\pi x)+(x-1)^2(1+\sin^2(3\pi y))
+    +(y-1)^2(1+\sin^2(2\pi y)).$$
+
+    Все слагаемые неотрицательны, глобальный минимум $f(1,1)=0$.
+    Для этого опыта вычисляем точный градиент без искусственного шума.
+
+    Для каждого метода используем косинусный планировщик `CosineAnnealingLR`
+    без перезапусков. Он уменьшает скорость обучения по правилу
+
+    $$\eta_t=\eta_{\min}+\frac{\eta_0-\eta_{\min}}{2}
+    \left(1+\cos\frac{\pi t}{T}\right),\qquad 0\le t\le T.$$
+
+    Здесь $T=300$, $\eta_{\min}=0.01\eta_0$. После каждого обновления весов
+    вызывается `scheduler.step()`, задающий скорость следующего обновления.
+    В таблице показаны начальная скорость и её значение после всех шагов.
+
+    Малые начальные скорости из предыдущего опыта удерживали методы около
+    локального минимума с $f\approx1.98$. Поэтому начальные скорости подобраны
+    отдельно для каждого метода по пробным запускам этой функции: сначала
+    допускаются крупные перемещения, затем косинусное уменьшение уточняет точку.
+    Это сравнение при индивидуально настроенных шагах, а не гарантия глобальной
+    сходимости планировщика. Слишком большой шаг может вызвать расходимость.
+
+    Проверяем близость к известному глобальному минимуму по двум условиям:
+    $f(x,y)\le10^{-4}$ и $\|(x,y)-(1,1)\|_2\le10^{-2}$.
+    """)
+
+
+@app.cell
+def _():
     start_2d: tuple[float, float] = (2.0, 2.0)
+    steps_2d: int = 300
+    min_rate_ratio_2d: float = 0.01
+    minimum_2d: tuple[float, float] = (1.0, 1.0)
+    function_tolerance_2d: float = 1e-4
+    point_tolerance_2d: float = 1e-2
     rates_2d: dict[str, float] = {
-        "SGD": 0.001,
-        "Momentum": 0.001,
-        "Adam": 0.001,
-        "AdamW": 0.001,
+        "SGD": 0.03,
+        "Momentum": 0.02425,
+        "Adam": 0.375,
+        "AdamW": 0.35,
     }
+    contour_bounds: tuple[float, float] = (-0.85, 2.45)
+    zoom_bounds: tuple[float, float] = (0.98, 1.02)
+    contour_points: int = 250
+    return (
+        contour_bounds,
+        contour_points,
+        function_tolerance_2d,
+        min_rate_ratio_2d,
+        minimum_2d,
+        point_tolerance_2d,
+        rates_2d,
+        start_2d,
+        steps_2d,
+        zoom_bounds,
+    )
+
+
+@app.function
+def levy(x: Tensor, y: Tensor) -> Tensor:
+    """Вычислить функцию Леви из §5.1, пункт 7, без номера формулы.
+
+    Args:
+        x: Первая координата либо сетка.
+        y: Вторая координата либо совместимая сетка.
+
+    Returns:
+        Значения функции с сохранением графа автодифференцирования.
+    """
+    return (
+        torch.sin(3 * torch.pi * x).square()
+        + (x - 1).square() * (1 + torch.sin(3 * torch.pi * y).square())
+        + (y - 1).square() * (1 + torch.sin(2 * torch.pi * y).square())
+    )
+
+
+@app.cell
+def optimize_levy(
+    function_tolerance_2d: float,
+    make_optimizer,
+    min_rate_ratio_2d: float,
+    minimum_2d: tuple[float, float],
+    point_tolerance_2d: float,
+    rates_2d: dict[str, float],
+    start_2d: tuple[float, float],
+    steps_2d: int,
+):
+    trajectories: dict[str, Tensor] = {}
+    losses_2d: dict[str, list[float]] = {}
+    results_2d: list[dict[str, str | float]] = []
+    _minimum: Tensor = torch.tensor(minimum_2d, dtype=torch.float64)
+    for _name, _rate in rates_2d.items():
+        _point: Tensor = torch.tensor(start_2d, dtype=torch.float64, requires_grad=True)
+        _optimizer: Optimizer = make_optimizer(_name, [_point], _rate)
+        _scheduler: CosineAnnealingLR = CosineAnnealingLR(
+            _optimizer, T_max=steps_2d, eta_min=_rate * min_rate_ratio_2d
+        )
+        _points: list[Tensor] = [_point.detach().clone()]
+        _losses: list[float] = [float(levy(_point[0], _point[1]).item())]
+        for _step in range(steps_2d):
+            _optimizer.zero_grad()
+            _loss: Tensor = levy(_point[0], _point[1])
+            _loss.backward()
+            _optimizer.step()
+            _scheduler.step()
+            _points.append(_point.detach().clone())
+            _losses.append(float(levy(_point[0], _point[1]).item()))
+        _gradient: Tensor = torch.autograd.grad(levy(_point[0], _point[1]), _point)[0]
+        _distance: float = float(
+            torch.linalg.vector_norm(_point.detach() - _minimum).item()
+        )
+        _converged: bool = (
+            _losses[-1] <= function_tolerance_2d and _distance <= point_tolerance_2d
+        )
+        trajectories[_name] = torch.stack(_points)
+        losses_2d[_name] = _losses
+        results_2d.append(
+            {
+                "Метод": _name,
+                "η начальное": _rate,
+                "η в конце": float(_scheduler.get_last_lr()[0]),
+                "x": float(_point[0].item()),
+                "y": float(_point[1].item()),
+                "f после последнего шага": _losses[-1],
+                "Норма градиента": float(torch.linalg.vector_norm(_gradient).item()),
+                "Расстояние до (1, 1)": _distance,
+                "Глобальный минимум с заданной точностью": "Да"
+                if _converged
+                else "Нет",
+                "Шагов с ростом f": sum(
+                    after > before + 1e-10 for before, after in pairwise(_losses)
+                ),
+            }
+        )
+    mo.ui.table(results_2d, pagination=False)
+    return losses_2d, results_2d, trajectories
+
+
+@app.cell
+def plot_levy(
+    contour_bounds: tuple[float, float],
+    contour_points: int,
+    losses_2d: dict[str, list[float]],
+    start_2d: tuple[float, float],
+    trajectories: dict[str, Tensor],
+    zoom_bounds: tuple[float, float],
+):
+    _grid: Tensor = torch.linspace(*contour_bounds, contour_points, dtype=torch.float64)
+    _local: Tensor = torch.linspace(*zoom_bounds, contour_points, dtype=torch.float64)
+    _x: Tensor
+    _y: Tensor
+    _local_x: Tensor
+    _local_y: Tensor
+    _x, _y = torch.meshgrid(_grid, _grid, indexing="xy")
+    _local_x, _local_y = torch.meshgrid(_local, _local, indexing="xy")
+    figure_2d: Figure = plt.figure(figsize=(11, 8), layout="constrained")
+    _contour: Axes = figure_2d.add_subplot(2, 2, 1)
+    _zoom: Axes = figure_2d.add_subplot(2, 2, 2)
+    _curve: Axes = figure_2d.add_subplot(2, 1, 2)
+    _contour.contour(_x, _y, levy(_x, _y), levels=35, alpha=0.5)
+    _zoom.contour(_local_x, _local_y, levy(_local_x, _local_y), levels=25, alpha=0.5)
+    for _name, _path in trajectories.items():
+        _contour.plot(_path[:, 0], _path[:, 1], label=_name)
+        _zoom.plot(_path[:, 0], _path[:, 1], label=_name)
+        _zoom.scatter(_path[-1, 0], _path[-1, 1], s=25)
+        _curve.plot(losses_2d[_name], label=_name)
+    _contour.scatter(*start_2d, marker="x", color="black", label="Старт")
+    _contour.scatter(1, 1, marker="*", color="red", label="Глобальный минимум")
+    _contour.set(xlabel="x", ylabel="y", title="Функция Леви и траектории")
+    _zoom.scatter(1, 1, marker="*", color="red", label="Глобальный минимум")
+    _zoom.set(
+        xlabel="x",
+        ylabel="y",
+        title="Окрестность глобального минимума",
+        xlim=zoom_bounds,
+        ylim=zoom_bounds,
+    )
+    _curve.set(
+        xlabel="Шаг",
+        ylabel="f(x, y), логарифмическая шкала",
+        title="Сходимость",
+        yscale="log",
+    )
+    _contour.legend()
+    _zoom.legend()
+    _curve.legend()
+    plt.show()
+    mo.as_html(figure_2d)
+
+
+@app.cell(hide_code=True)
+def _(results_2d: list[dict[str, str | float]]):
+    _best: dict[str, str | float] = min(
+        results_2d, key=lambda row: float(row["f после последнего шага"])
+    )
+    _converged_count: int = sum(
+        row["Глобальный минимум с заданной точностью"] == "Да" for row in results_2d
+    )
+    mo.md(f"""
+    Наименьшее конечное значение: **{_best["Метод"]}**, **{float(_best["f после последнего шага"]):.3e}**.
+    Критериям близости к глобальному минимуму удовлетворяют
+    **{_converged_count} из {len(results_2d)}** методов.
+    Сравнение проводится при указанных начальных шагах, косинусном уменьшении
+    скорости обучения и одинаковом числе обновлений.
+    Крупные начальные перемещения позволяют покинуть прежнюю локальную впадину;
+    число повышений функции видно в таблице. Уменьшение шага затем помогает
+    уточнить найденную точку. AdamW немного смещает точку
+    из-за затухания весов, поэтому градиент исходной функции может оставаться ненулевым.
+
+    # Задание 3
+
+    Обучить CNN на подвыборке CIFAR-100 всеми четырьмя оптимизаторами.
+    Построить train/test loss и accuracy; сравнить тестовую ошибку,
+    разрыв обобщения, устойчивость и время.
+
+    По каждому из 100 классов выбираем 50 train и 10 validation изображений
+    из официальной обучающей части, 20 test — из официальной тестовой.
+    Итого **5000 / 1000 / 2000**. Части train и validation не пересекаются.
+    Нормализация вычисляется только по train.
+
+    Архив загружается с зеркала Zenodo во временный каталог, проверяется по MD5
+    torchvision и удаляется после чтения данных. Для готовой локальной копии
+    можно задать `CIFAR100_ROOT`.
+    """)
+
+
+@app.cell
+def _():
+    train_per_class: int = 50
+    val_per_class: int = 10
+    test_per_class: int = 20
+    classes: int = 100
+    cnn_epochs: int = 5
+    cnn_batch_size: int = 128
     rates_cnn: dict[str, float] = {
         "SGD": 0.05,
         "Momentum": 0.05,
         "Adam": 0.001,
         "AdamW": 0.001,
     }
-    return cpu_threads, device, rates_2d, rates_cnn, seed, start_2d, steps_2d
+    cifar_archive_url: str = (
+        "https://zenodo.org/records/10089977/files/cifar-100-python.tar.gz?download=1"
+    )
+    return (
+        cifar_archive_url,
+        classes,
+        cnn_batch_size,
+        cnn_epochs,
+        rates_cnn,
+        test_per_class,
+        train_per_class,
+        val_per_class,
+    )
 
 
 @app.cell
-def _():
-    class CustomSGD(Optimizer):
-        """Стохастический градиентный спуск по формуле (2.5)."""
-
-        def __init__(self, params: Iterable[Tensor], lr: float) -> None:
-            """Принять обучаемые параметры и скорость обучения lr."""
-            super().__init__(params, {"lr": lr})
-
-        @overload
-        def step(self, closure: None = None) -> None: ...
-
-        @overload
-        def step(self, closure: Callable[[], float]) -> float: ...
-
-        @torch.no_grad()
-        def step(self, closure: Callable[[], float] | None = None) -> float | None:
-            """Обновить веса по (2.5), вернуть значение closure, если она передана."""
-            loss: float | None = None
-            if closure is not None:
-                with torch.enable_grad():
-                    loss = closure()
-            for group in self.param_groups:
-                rate: float = group["lr"]
-                parameters: list[Tensor] = group["params"]
-                for param in parameters:
-                    gradient: Tensor | None = param.grad
-                    if gradient is not None:
-                        param.add_(gradient, alpha=-rate)
-            return loss
-
-    class CustomMomentum(Optimizer):
-        """SGD с инерцией по формулам (2.6)–(2.7)."""
-
-        def __init__(
-            self, params: Iterable[Tensor], lr: float, momentum: float = 0.9
-        ) -> None:
-            """Принять параметры, скорость обучения lr и коэффициент инерции."""
-            super().__init__(params, {"lr": lr, "momentum": momentum})
-
-        @overload
-        def step(self, closure: None = None) -> None: ...
-
-        @overload
-        def step(self, closure: Callable[[], float]) -> float: ...
-
-        @torch.no_grad()
-        def step(self, closure: Callable[[], float] | None = None) -> float | None:
-            """Накопить скорость, обновить веса и вернуть результат closure, если он есть."""
-            loss: float | None = None
-            if closure is not None:
-                with torch.enable_grad():
-                    loss = closure()
-            for group in self.param_groups:
-                rate: float = group["lr"]
-                inertia: float = group["momentum"]
-                parameters: list[Tensor] = group["params"]
-                for param in parameters:
-                    gradient: Tensor | None = param.grad
-                    if gradient is None:
-                        continue
-                    state = self.state[param]
-                    if "velocity" not in state:
-                        state["velocity"] = torch.zeros_like(param)
-                    velocity: Tensor = state["velocity"]
-                    velocity.mul_(inertia).add_(gradient)
-                    param.add_(velocity, alpha=-rate)
-            return loss
-
-    class CustomAdamW(Optimizer):
-        """Adam по (2.8)–(2.12) и AdamW с отдельным затуханием по (2.14) из §1.5."""
-
-        def __init__(
-            self,
-            params: Iterable[Tensor],
-            lr: float,
-            weight_decay: float,
-            betas: tuple[float, float] = (0.9, 0.999),
-            eps: float = 1e-8,
-        ) -> None:
-            """Принять веса, шаг, затухание, коэффициенты моментов и стабилизатор."""
-            super().__init__(
-                params,
-                {"lr": lr, "weight_decay": weight_decay, "betas": betas, "eps": eps},
+def _(
+    cifar_archive_url: str,
+    classes: int,
+    seed: int,
+    test_per_class: int,
+    train_per_class: int,
+    val_per_class: int,
+):
+    _root: str | None = getenv("CIFAR100_ROOT")
+    with TemporaryDirectory(prefix="nsgo-lab2-") as _temporary:
+        _source: str = _root if _root is not None else _temporary
+        if _root is None:
+            download_and_extract_archive(
+                cifar_archive_url,
+                _source,
+                filename=CIFAR100.filename,
+                md5=CIFAR100.tgz_md5,
+                remove_finished=True,
             )
-
-        @overload
-        def step(self, closure: None = None) -> None: ...
-
-        @overload
-        def step(self, closure: Callable[[], float]) -> float: ...
-
-        @torch.no_grad()
-        def step(self, closure: Callable[[], float] | None = None) -> float | None:
-            """Обновить моменты и веса, затем вернуть результат closure, если он есть."""
-            loss: float | None = None
-            if closure is not None:
-                with torch.enable_grad():
-                    loss = closure()
-            for group in self.param_groups:
-                rate: float = group["lr"]
-                decay: float = group["weight_decay"]
-                betas: tuple[float, float] = group["betas"]
-                eps: float = group["eps"]
-                parameters: list[Tensor] = group["params"]
-                for param in parameters:
-                    gradient: Tensor | None = param.grad
-                    if gradient is None:
-                        continue
-                    state = self.state[param]
-                    if not state:
-                        state["step"] = 0
-                        state["first"] = torch.zeros_like(param)
-                        state["second"] = torch.zeros_like(param)
-                    previous_step: int = state["step"]
-                    step: int = previous_step + 1
-                    state["step"] = step
-                    first: Tensor = state["first"]
-                    second: Tensor = state["second"]
-                    first.mul_(betas[0]).add_(gradient, alpha=1.0 - betas[0])
-                    second.mul_(betas[1]).addcmul_(
-                        gradient, gradient, value=1.0 - betas[1]
-                    )
-                    first_corrected: Tensor = first / (1.0 - betas[0] ** step)
-                    second_corrected: Tensor = second / (1.0 - betas[1] ** step)
-                    if decay != 0.0:
-                        param.mul_(1.0 - rate * decay)
-                    param.addcdiv_(
-                        first_corrected, second_corrected.sqrt().add_(eps), value=-rate
-                    )
-            return loss
-
-    def make_optimizer(name: str, params: Iterable[Tensor], rate: float) -> Optimizer:
-        """Создать оптимизатор для переданных параметров и скорости обучения."""
-        if name == "SGD":
-            return CustomSGD(params, rate)
-        if name == "Momentum":
-            return CustomMomentum(params, rate)
-        if name == "Adam":
-            return CustomAdamW(params, rate, weight_decay=0.0)
-        if name == "AdamW":
-            return CustomAdamW(params, rate, weight_decay=0.01)
-        raise ValueError(f"Неизвестный оптимизатор {name}")
-
-    return (make_optimizer,)
-
-
-@app.cell
-def _(device: torch.device, make_optimizer):
-    def levy(x: Tensor, y: Tensor) -> Tensor:
-        """Вычислить функцию Леви из §5.1, пункт 7, для координат x и y."""
-        return (
-            (3 * torch.pi * x).sin().square()
-            + (x - 1).square() * (1 + (3 * torch.pi * y).sin().square())
-            + (y - 1).square() * (1 + (2 * torch.pi * y).sin().square())
-        )
-
-    def run_trajectory(
-        name: str, rate: float, start: tuple[float, float], steps: int
-    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        """Вернуть координаты и значения функции Леви на шагах от 0 до steps.
-
-        Args:
-            name: Пользовательский оптимизатор.
-            rate: Скорость обучения.
-            start: Начальные координаты.
-            steps: Число обновлений.
-
-        Returns:
-            Массив координат и массив значений целевой функции.
-        """
-        point: Tensor = torch.tensor(
-            start, dtype=torch.float64, device=device, requires_grad=True
-        )
-        optimizer: Optimizer = make_optimizer(name, [point], rate)
-        path: NDArray[np.float64] = np.empty((steps + 1, 2), dtype=np.float64)
-        values: NDArray[np.float64] = np.empty(steps + 1, dtype=np.float64)
-        for step in range(steps):
-            optimizer.zero_grad()
-            value: Tensor = levy(point[0], point[1])
-            path[step] = point.detach().cpu().numpy()
-            values[step] = float(value.item())
-            value.backward()
-            optimizer.step()
-        path[-1] = point.detach().cpu().numpy()
-        values[-1] = float(levy(point[0], point[1]).item())
-        return path, values
-
-    return levy, run_trajectory
-
-
-@app.cell
-def _(
-    rates_2d: dict[str, float],
-    run_trajectory,
-    start_2d: tuple[float, float],
-    steps_2d: int,
-):
-    trajectories: dict[str, tuple[NDArray[np.float64], NDArray[np.float64]]] = {
-        name: run_trajectory(name, rate, start_2d, steps_2d)
-        for name, rate in rates_2d.items()
-    }
-    return (trajectories,)
-
-
-@app.cell
-def _(
-    rates_2d: dict[str, float],
-    trajectories: dict[str, tuple[NDArray[np.float64], NDArray[np.float64]]],
-):
-    trajectory_rows: list[dict[str, str | float]] = []
-    for _name, (_points, _values) in trajectories.items():
-        _path_length: float = float(
-            np.linalg.norm(np.diff(_points, axis=0), axis=1).sum()
-        )
-        trajectory_rows.append(
-            {
-                "Оптимизатор": _name,
-                "Шаг η": rates_2d[_name],
-                "x": round(float(_points[-1, 0]), 7),
-                "y": round(float(_points[-1, 1]), 7),
-                "f в конце": round(float(_values[-1]), 9),
-                "Длина пути": round(_path_length, 6),
-            }
-        )
-    mo.vstack(
-        [mo.md("## Функция Леви"), mo.ui.table(trajectory_rows, pagination=False)]
+        _official_train: CIFAR100 = CIFAR100(_source, train=True, download=False)
+        _official_test: CIFAR100 = CIFAR100(_source, train=False, download=False)
+    _generator: torch.Generator = torch.Generator().manual_seed(seed)
+    _train_targets: Tensor = torch.tensor(_official_train.targets, dtype=torch.long)
+    _test_targets: Tensor = torch.tensor(_official_test.targets, dtype=torch.long)
+    _train_ids: list[Tensor] = []
+    _val_ids: list[Tensor] = []
+    _test_ids: list[Tensor] = []
+    for _class in range(classes):
+        _ids: Tensor = torch.where(_train_targets == _class)[0]
+        _ids = _ids[torch.randperm(len(_ids), generator=_generator)]
+        _train_ids.append(_ids[:train_per_class])
+        _val_ids.append(_ids[train_per_class : train_per_class + val_per_class])
+        _ids_test: Tensor = torch.where(_test_targets == _class)[0]
+        _ids_test = _ids_test[torch.randperm(len(_ids_test), generator=_generator)]
+        _test_ids.append(_ids_test[:test_per_class])
+    train_ids: Tensor = torch.cat(_train_ids)
+    val_ids: Tensor = torch.cat(_val_ids)
+    test_ids: Tensor = torch.cat(_test_ids)
+    _train_pixels: Tensor = torch.from_numpy(_official_train.data)
+    _test_pixels: Tensor = torch.from_numpy(_official_test.data)
+    _train_images: Tensor = _train_pixels[train_ids].permute(0, 3, 1, 2).float() / 255
+    _val_images: Tensor = _train_pixels[val_ids].permute(0, 3, 1, 2).float() / 255
+    _test_images: Tensor = _test_pixels[test_ids].permute(0, 3, 1, 2).float() / 255
+    channel_mean: Tensor = _train_images.mean(dim=(0, 2, 3), keepdim=True)
+    channel_std: Tensor = _train_images.std(dim=(0, 2, 3), keepdim=True, correction=0)
+    train_data: tuple[Tensor, Tensor] = (
+        (_train_images - channel_mean) / channel_std,
+        _train_targets[train_ids],
     )
-    return
-
-
-@app.function
-def show_figure(figure: Figure, alt: str) -> mo.Html:
-    """Отобразить график в marimo из буфера в памяти.
-
-    Args:
-        figure: Фигура Matplotlib.
-        alt: Текстовое описание графика.
-
-    Returns:
-        Изображение графика для вывода в ячейке.
-    """
-    plt.show()
-    with BytesIO() as buffer:
-        canvas: FigureCanvasAgg = FigureCanvasAgg(figure)
-        canvas.print_png(buffer)
-        buffer.seek(0)
-        rendered: mo.Html = mo.image(buffer, alt=alt)
-    plt.close(figure)
-    return rendered
-
-
-@app.cell
-def _(
-    levy,
-    trajectories: dict[str, tuple[NDArray[np.float64], NDArray[np.float64]]],
-):
-    trajectory_fig: Figure = plt.figure(figsize=(12, 7), layout="constrained")
-    _global = trajectory_fig.add_subplot(2, 2, 1)
-    _local = trajectory_fig.add_subplot(2, 2, 2)
-    _loss_ax = trajectory_fig.add_subplot(2, 1, 2)
-    for _ax, _limits in [(_global, (0.9, 2.1)), (_local, (1.98, 2.006))]:
-        _axis = torch.linspace(*_limits, 220, dtype=torch.float64)
-        _gx, _gy = torch.meshgrid(_axis, _axis, indexing="xy")
-        _ax.contour(
-            _gx.numpy(), _gy.numpy(), levy(_gx, _gy).numpy(), levels=18, alpha=0.5
-        )
-        _ax.set(xlabel="x", ylabel="y", xlim=_limits, ylim=_limits)
-        _ax.set_aspect("equal")
-        for _name, (_path, _values) in trajectories.items():
-            (_line,) = _ax.plot(_path[:, 0], _path[:, 1], label=_name)
-            _ax.scatter(*_path[-1], color=_line.get_color(), s=18)
-        _ax.scatter(2, 2, c="black", marker="x", label="Старт")
-    _global.scatter(1, 1, c="black", marker="*", label="Глобальный минимум")
-    _global.set_title("Функция Леви и область старта")
-    _local.set_title("Траектории в окрестности старта")
-    _local.legend()
-    _global.legend(fontsize=7)
-    for _name, (_, _values) in trajectories.items():
-        _loss_ax.plot(range(_values.size), _values, label=_name)
-    _loss_ax.set(
-        xlabel="Шаг", ylabel="f(x, y)", title="Значение функции вдоль траектории"
+    val_data: tuple[Tensor, Tensor] = (
+        (_val_images - channel_mean) / channel_std,
+        _train_targets[val_ids],
     )
-    _loss_ax.set_xscale("symlog", linthresh=10)
-    _loss_ax.grid(alpha=0.25)
-    _loss_ax.legend()
-    show_figure(
-        trajectory_fig, "Линии уровня функции Леви, траектории и значения функции"
+    test_data: tuple[Tensor, Tensor] = (
+        (_test_images - channel_mean) / channel_std,
+        _test_targets[test_ids],
     )
-    return
-
-
-@app.cell
-def _():
-    mo.md(r"""
-    Все слагаемые функции Леви неотрицательны, и при $(1,1)$ они равны нулю.
-    При заданном старте и выбранных шагах четыре метода остаются около одного
-    локального минимума с $f \approx 1{,}981$. SGD монотонно уменьшает функцию без накопления
-    скорости, а инерция даёт колебания вокруг минимума. Adam и AdamW тоже осциллируют
-    на первых шагах. У AdamW затухание немного сдвигает конечную точку, поэтому
-    конечное значение исходной функции отличается от результата Adam.
-
-    Для постоянного ненулевого градиента $g$ на шаге $t$ получаем
-    $m_t=(1-\beta_1^t)g$ и $v_t=(1-\beta_2^t)g^2$ по (2.8)–(2.9).
-    Если пренебречь $\varepsilon$, отношение некорректированного шага к
-    $\eta$ равно $(1-\beta_1^t)/\sqrt{1-\beta_2^t}$. При $t=1$ и
-    $(\beta_1,\beta_2)=(0{,}9,0{,}999)$ это отношение равно $3{,}162$.
-    Следовательно, замечание об обязательно меньшем начальном шаге в §1.4
-    для указанных параметров не выполняется. Поправки (2.10)–(2.11)
-    восстанавливают оценки $g$ и $g^2$, давая шаг около $\eta$.
-
-    Добавление штрафа $\lambda\|\theta\|_2^2$ в (2.13) даёт градиент
-    $2\lambda\theta$. Запись с $\lambda\theta$ соответствует штрафу
-    $\frac{\lambda}{2}\|\theta\|_2^2$. В AdamW затухание
-    $\theta\gets(1-\eta\lambda)\theta$ применяется отдельно от моментов.
-    """)
-    return
-
-
-@app.cell
-def _():
-    def sample_by_class(
-        targets: list[int], count: int, generator: np.random.Generator
-    ) -> NDArray[np.int64]:
-        """Вернуть по count случайных индексов без повторов для каждого класса."""
-        labels: NDArray[np.int64] = np.asarray(targets, dtype=np.int64)
-        choices: list[NDArray[np.int64]] = []
-        for label in np.unique(labels):
-            candidates: NDArray[np.int64] = np.flatnonzero(labels == label)
-            choices.append(generator.choice(candidates, size=count, replace=False))
-        return np.stack(choices)
-
-    def to_tensors(
-        dataset: CIFAR100, indices: NDArray[np.int64]
-    ) -> tuple[Tensor, Tensor]:
-        """Вернуть отобранные изображения в формате NCHW и целые метки классов."""
-        selected: NDArray[np.int64] = indices.reshape(-1)
-        pixels: Tensor = torch.from_numpy(dataset.data[selected])
-        images: Tensor = pixels.permute(0, 3, 1, 2).contiguous().float().div_(255)
-        labels: Tensor = torch.as_tensor(
-            [dataset.targets[i] for i in selected], dtype=torch.long
-        )
-        return images, labels
-
-    def load_subsets(
-        root: str | None,
-        seed: int,
-        train_per_class: int,
-        val_per_class: int,
-        test_per_class: int,
-    ) -> tuple[tuple[Tensor, Tensor], tuple[Tensor, Tensor], tuple[Tensor, Tensor]]:
-        """Загрузить CIFAR-100 и вернуть стратифицированные train, validation и test.
-
-        Args:
-            root: Каталог CIFAR-100 или None для временной загрузки.
-            seed: Начальное состояние генератора случайных чисел.
-            train_per_class: Число обучающих изображений на класс.
-            val_per_class: Число валидационных изображений на класс.
-            test_per_class: Число тестовых изображений на класс.
-
-        Returns:
-            Три пары тензоров с изображениями и метками. Все изображения
-            стандартизированы по среднему и отклонению обучающей части.
-        """
-        if root is None:
-            with TemporaryDirectory(prefix="cifar100-lab2-") as temp:
-                download_and_extract_archive(
-                    "https://zenodo.org/records/10089977/files/cifar-100-python.tar.gz?download=1",
-                    temp,
-                    filename=CIFAR100.filename,
-                    md5=CIFAR100.tgz_md5,
-                    remove_finished=True,
-                )
-                official_train: CIFAR100 = CIFAR100(temp, train=True)
-                official_test: CIFAR100 = CIFAR100(temp, train=False)
-        else:
-            local_root: Path = Path(root).expanduser()
-            official_train = CIFAR100(local_root, train=True, download=True)
-            official_test = CIFAR100(local_root, train=False)
-
-        generator: np.random.Generator = np.random.default_rng(seed)
-        train_val_ids: NDArray[np.int64] = sample_by_class(
-            official_train.targets, train_per_class + val_per_class, generator
-        )
-        test_ids: NDArray[np.int64] = sample_by_class(
-            official_test.targets, test_per_class, generator
-        )
-        train_x, train_y = to_tensors(
-            official_train, train_val_ids[:, :train_per_class]
-        )
-        val_x, val_y = to_tensors(official_train, train_val_ids[:, train_per_class:])
-        test_x, test_y = to_tensors(official_test, test_ids)
-
-        mean: Tensor = train_x.mean(dim=(0, 2, 3), keepdim=True)
-        std: Tensor = train_x.std(dim=(0, 2, 3), keepdim=True, correction=0)
-        return (
-            ((train_x - mean) / std, train_y),
-            ((val_x - mean) / std, val_y),
-            ((test_x - mean) / std, test_y),
-        )
-
-    return (load_subsets,)
-
-
-@app.cell
-def _(cpu_threads: int, device: torch.device, seed: int):
-    mo.md(f"""
-    ## Обучение CNN на CIFAR-100
-
-    Из 100 классов берём по 100 обучающих, 20 валидационных и 30 тестовых
-    изображений на класс. Train и validation не пересекаются и отобраны из
-    исходной обучающей выборки. Test отобран из исходной тестовой выборки.
-    Средние и стандартные отклонения каналов вычисляем только на train.
-
-    CNN получает RGB-изображения $32\\times32$ и выдаёт 100 логитов.
-    Сравниваем все методы на одинаковых начальных весах и порядке объектов
-    (seed {seed}), по 5 эпох с пакетом 128. Потери и точность на train усредняются
-    по пакетам в ходе обучения, а на test измеряются с весами конца эпохи.
-    Устройство вычислений: **{device}**, число потоков CPU: {cpu_threads}.
-    Для запуска с локальной копией CIFAR-100
-    можно задать переменную среды **CIFAR100_ROOT**. При первом запуске без
-    локальной копии архив (~169 МБ) временно загружается и проверяется
-    по контрольной сумме torchvision. [Описание CIFAR-100](https://www.cs.toronto.edu/~kriz/cifar.html),
-    [копия архива на Zenodo](https://zenodo.org/records/10089977).
-    """)
-    return
-
-
-@app.cell
-def _(load_subsets, seed: int):
-    train_data, val_data, test_data = load_subsets(
-        getenv("CIFAR100_ROOT"), seed, 100, 20, 30
+    mo.ui.table(
+        [
+            {"Часть": name, "Объектов": len(data[1]), "Классов": len(data[1].unique())}
+            for name, data in [
+                ("Train", train_data),
+                ("Validation", val_data),
+                ("Test", test_data),
+            ]
+        ],
+        pagination=False,
     )
     return test_data, train_data, val_data
 
 
+@app.cell(hide_code=True)
+def _():
+    mo.md("""
+    CNN: Conv(3→16, 3×3, stride=2) → ReLU → Conv(16→32, 3×3) → ReLU
+    → MaxPool(2) → Conv(32→64, 3×3) → ReLU → MaxPool(2)
+    → Flatten → Linear(1024→100). У свёрток padding=1.
+    Выход — 100 логитов; минимизируется кросс-энтропия без отдельного softmax.
+
+    Все модели получают одинаковые начальные веса и порядок объектов.
+    Train и test оцениваются **после каждой эпохи при одинаковых текущих весах**.
+    Их разность характеризует разрыв обобщения. Время включает оценку метрик.
+    """)
+
+
 @app.cell
-def _(device: torch.device, make_optimizer):
-    def make_cnn(seed: int) -> nn.Sequential:
-        """Создать CNN с фиксированной инициализацией для 100 классов."""
+def _(classes: int):
+    def make_cnn(initial_seed: int) -> nn.Sequential:
+        """Создать CNN для задания 3.
+
+        Args:
+            initial_seed: Seed повторяемой инициализации.
+
+        Returns:
+            Сеть для RGB-изображений 32×32 с логитами 100 классов.
+        """
         with torch.random.fork_rng(devices=[]):
-            torch.random.default_generator.manual_seed(seed)
+            torch.manual_seed(initial_seed)
             return nn.Sequential(
-                nn.Conv2d(3, 16, kernel_size=3, stride=2, padding=1),
+                nn.Conv2d(3, 16, 3, stride=2, padding=1),
                 nn.ReLU(),
-                nn.Conv2d(16, 32, kernel_size=3, padding=1),
+                nn.Conv2d(16, 32, 3, padding=1),
                 nn.ReLU(),
                 nn.MaxPool2d(2),
-                nn.Conv2d(32, 64, kernel_size=3, padding=1),
+                nn.Conv2d(32, 64, 3, padding=1),
                 nn.ReLU(),
                 nn.MaxPool2d(2),
                 nn.Flatten(),
-                nn.Linear(64 * 4 * 4, 100),
+                nn.Linear(64 * 4 * 4, classes),
             )
 
+    return (make_cnn,)
+
+
+@app.cell
+def _(device: torch.device, make_cnn, make_optimizer):
     def epoch_metrics(
         model: nn.Sequential,
         data: tuple[Tensor, Tensor],
-        indices: Tensor,
+        order: Tensor,
         batch_size: int,
         optimizer: Optimizer | None,
     ) -> tuple[float, float]:
-        """Вычислить среднюю кросс-энтропию (2.3) и долю правильных ответов.
+        """Обучить либо оценить сеть по средней потере (2.3) и accuracy.
 
         Args:
-            model: Оцениваемая сеть.
-            data: Тензоры изображений и меток.
-            indices: Порядок предъявления объектов.
-            batch_size: Максимальный размер пакета.
-            optimizer: Оптимизатор для обучения или None для оценки.
+            model: Оцениваемая CNN.
+            data: Изображения и метки.
+            order: Порядок индексов объектов.
+            batch_size: Число объектов в пакете.
+            optimizer: Оптимизатор либо None для оценки без градиентов.
 
         Returns:
-            Средняя потеря по объектам и доля правильных ответов.
+            Потеря и точность, взвешенные по числу объектов; при нечисловой
+            потере — два NaN. Мини-пакетный градиент соответствует (2.4).
         """
-        images, labels = data
-        training: bool = optimizer is not None
-        model.train(training)
-        criterion: nn.CrossEntropyLoss = nn.CrossEntropyLoss()
+        images: Tensor = data[0]
+        labels: Tensor = data[1]
         total_loss: float = 0.0
         correct: int = 0
-        with torch.set_grad_enabled(training):
-            for batch in indices.split(batch_size):
+        criterion: nn.CrossEntropyLoss = nn.CrossEntropyLoss()
+        model.train(optimizer is not None)
+        with torch.set_grad_enabled(optimizer is not None):
+            for batch in order.split(batch_size):
                 if optimizer is not None:
                     optimizer.zero_grad()
                 logits: Tensor = model(images[batch].to(device))
                 targets: Tensor = labels[batch].to(device)
                 loss: Tensor = criterion(logits, targets)
-                batch_loss: float = float(loss.item())
-                if not isfinite(batch_loss):
+                if not isfinite(float(loss.item())):
                     return float("nan"), float("nan")
                 if optimizer is not None:
                     loss.backward()
                     optimizer.step()
-                total_loss += batch_loss * batch.numel()
+                total_loss += float(loss.item()) * batch.numel()
                 correct += int((logits.argmax(dim=1) == targets).sum().item())
-        return total_loss / indices.numel(), correct / indices.numel()
+        return total_loss / order.numel(), correct / order.numel()
 
     def fit(
         name: str,
         rate: float,
         batch_size: int,
         epochs: int,
-        seed: int,
+        initial_seed: int,
         train: tuple[Tensor, Tensor],
         holdout: tuple[Tensor, Tensor],
     ) -> tuple[dict[str, list[float]], float]:
-        """Обучить CNN на train и оценить её на holdout после каждой эпохи.
+        """Обучить CNN по шагу 3 §2.3 с выбранным оптимизатором.
 
         Args:
-            name: Название пользовательского оптимизатора.
+            name: Название ручного оптимизатора.
             rate: Скорость обучения.
-            batch_size: Размер обучающего мини-пакета.
+            batch_size: Размер пакета.
             epochs: Число эпох.
-            seed: Начальное состояние для весов и перемешивания.
-            train: Обучающая часть.
-            holdout: Валидационная или тестовая часть для оценки.
+            initial_seed: Seed весов и порядка объектов.
+            train: Обучающие данные.
+            holdout: Validation либо test только для оценки.
 
         Returns:
-            История потерь и точности для обеих выборок и время обучения.
+            История потерь и точности после эпох, время в секундах.
+            При нечисловой потере обучение останавливается.
         """
-        model: nn.Sequential = make_cnn(seed).to(device)
+        model: nn.Sequential = make_cnn(initial_seed).to(device)
         optimizer: Optimizer = make_optimizer(name, model.parameters(), rate)
-        rng: torch.Generator = torch.Generator().manual_seed(seed)
-        evaluation_order: Tensor = torch.arange(len(holdout[1]))
+        generator: torch.Generator = torch.Generator().manual_seed(initial_seed)
+        train_order: Tensor = torch.arange(len(train[1]))
+        eval_order: Tensor = torch.arange(len(holdout[1]))
         history: dict[str, list[float]] = {
             "train_loss": [],
             "train_accuracy": [],
             "holdout_loss": [],
             "holdout_accuracy": [],
         }
-        train_time: float = 0.0
-        for _epoch in range(epochs):
-            order: Tensor = torch.randperm(len(train[1]), generator=rng)
-            started: float = perf_counter()
-            train_loss, train_accuracy = epoch_metrics(
+        started: float = perf_counter()
+        for epoch in range(epochs):
+            order: Tensor = torch.randperm(len(train[1]), generator=generator)
+            online_loss: float = epoch_metrics(
                 model, train, order, batch_size, optimizer
+            )[0]
+            train_loss: float
+            train_accuracy: float
+            train_loss, train_accuracy = epoch_metrics(
+                model, train, train_order, 256, None
             )
-            train_time += perf_counter() - started
+            eval_loss: float
+            eval_accuracy: float
             eval_loss, eval_accuracy = epoch_metrics(
-                model, holdout, evaluation_order, 256, None
+                model, holdout, eval_order, 256, None
             )
             history["train_loss"].append(train_loss)
             history["train_accuracy"].append(train_accuracy)
             history["holdout_loss"].append(eval_loss)
             history["holdout_accuracy"].append(eval_accuracy)
-            if not isfinite(train_loss) or not isfinite(eval_loss):
+            print(
+                f"{name}, B={batch_size}, η={rate:g}, эпоха {epoch + 1}/{epochs}: "
+                f"train loss={train_loss:.4f}, holdout accuracy={eval_accuracy:.2%}",
+                flush=True,
+            )
+            if not all(
+                isfinite(value) for value in (online_loss, train_loss, eval_loss)
+            ):
                 break
-        return history, train_time
+        return history, perf_counter() - started
 
     return (fit,)
 
 
 @app.cell
-def _(fit, rates_cnn: dict[str, float], seed: int, test_data, train_data):
-    cnn_results: dict[str, tuple[dict[str, list[float]], float]] = {
-        name: fit(name, rate, 128, 5, seed, train_data, test_data)
-        for name, rate in rates_cnn.items()
-    }
+def _(
+    cnn_batch_size: int,
+    cnn_epochs: int,
+    fit,
+    rates_cnn: dict[str, float],
+    seed: int,
+    test_data: tuple[Tensor, Tensor],
+    train_data: tuple[Tensor, Tensor],
+):
+    cnn_results: dict[str, tuple[dict[str, list[float]], float]] = {}
+    for _name, _rate in rates_cnn.items():
+        cnn_results[_name] = fit(
+            _name, _rate, cnn_batch_size, cnn_epochs, seed, train_data, test_data
+        )
     return (cnn_results,)
 
 
 @app.cell
-def _(cnn_results: dict[str, tuple[dict[str, list[float]], float]]):
-    learning_fig: Figure = plt.figure(figsize=(11, 7), layout="constrained")
-    for _position, _key, _title, _ylabel in [
+def _(
+    cnn_epochs: int,
+    cnn_results: dict[str, tuple[dict[str, list[float]], float]],
+):
+    learning_figure: Figure = plt.figure(figsize=(11, 8), layout="constrained")
+    for _position, _metric, _title, _ylabel in [
         (1, "train_loss", "Train: потери", "Кросс-энтропия"),
         (2, "holdout_loss", "Test: потери", "Кросс-энтропия"),
         (3, "train_accuracy", "Train: точность", "Доля правильных ответов"),
         (4, "holdout_accuracy", "Test: точность", "Доля правильных ответов"),
     ]:
-        _ax = learning_fig.add_subplot(2, 2, _position)
+        _axis: Axes = learning_figure.add_subplot(2, 2, _position)
         for _name, (_history, _seconds) in cnn_results.items():
-            _metric: list[float] = _history[_key]
-            _ax.plot(range(1, len(_metric) + 1), _metric, marker="o", label=_name)
-        _ax.set(xlabel="Эпоха", ylabel=_ylabel, title=_title, xticks=range(1, 6))
-        _ax.grid(alpha=0.25)
-        _ax.legend()
-    show_figure(learning_fig, "Потери и точность четырёх оптимизаторов по эпохам")
-    return
+            _axis.plot(
+                range(1, len(_history[_metric]) + 1),
+                _history[_metric],
+                marker="o",
+                label=_name,
+            )
+        _axis.set(
+            xlabel="Эпоха",
+            ylabel=_ylabel,
+            title=_title,
+            xticks=range(1, cnn_epochs + 1),
+        )
+        _axis.grid(alpha=0.25)
+        _axis.legend()
+    plt.show()
+    mo.as_html(learning_figure)
 
 
 @app.cell
@@ -654,30 +803,31 @@ def _(
 ):
     cnn_rows: list[dict[str, str | float]] = []
     for _name, (_history, _seconds) in cnn_results.items():
-        _train_accuracy: float = _history["train_accuracy"][-1]
-        _test_accuracy: float = _history["holdout_accuracy"][-1]
         cnn_rows.append(
             {
                 "Оптимизатор": _name,
-                "Шаг η": rates_cnn[_name],
-                "Train accuracy, %": round(100 * _train_accuracy, 2),
-                "Train loss": round(_history["train_loss"][-1], 4),
-                "Test accuracy, %": round(100 * _test_accuracy, 2),
-                "Test error, %": round(100 * (1 - _test_accuracy), 2),
-                "Test loss": round(_history["holdout_loss"][-1], 4),
-                "Train − test, п.п.": round(
-                    100 * (_train_accuracy - _test_accuracy), 2
-                ),
-                "Обучение, с": round(_seconds, 2),
+                "η": rates_cnn[_name],
+                "Train loss": _history["train_loss"][-1],
+                "Train accuracy, %": 100 * _history["train_accuracy"][-1],
+                "Test loss": _history["holdout_loss"][-1],
+                "Test accuracy, %": 100 * _history["holdout_accuracy"][-1],
+                "Test error, %": 100 * (1 - _history["holdout_accuracy"][-1]),
+                "Train − test, п.п.": 100
+                * (_history["train_accuracy"][-1] - _history["holdout_accuracy"][-1]),
+                "Время, с": _seconds,
             }
         )
+    mo.ui.table(cnn_rows, pagination=False)
+
+
+@app.cell(hide_code=True)
+def _(cnn_results: dict[str, tuple[dict[str, list[float]], float]]):
     _valid: list[str] = [
         name
         for name, (history, _) in cnn_results.items()
-        if len(history["holdout_accuracy"]) == 5
-        and isfinite(history["train_loss"][-1])
-        and isfinite(history["holdout_accuracy"][-1])
+        if isfinite(history["train_loss"][-1]) and isfinite(history["holdout_loss"][-1])
     ]
+    _conclusion: str
     if _valid:
         _best: str = max(
             _valid, key=lambda name: cnn_results[name][0]["holdout_accuracy"][-1]
@@ -693,74 +843,91 @@ def _(
                 )
             ),
         )
-        _conclusion = mo.md(
-            f"Лучшее качество после пятой эпохи у **{_best}** "
-            f"({cnn_results[_best][0]['holdout_accuracy'][-1]:.2%} на test). "
-            f"Наименьшее время обучения у **{_fastest}**. "
-            f"Наименьшая сумма повышений тестовой потери между эпохами у **{_smoothest}**. "
-            "Точность измерена при фиксированных архитектуре, данных и бюджете эпох."
+        _conclusion = (
+            f"Наибольшая тестовая точность у **{_best}**: **{cnn_results[_best][0]['holdout_accuracy'][-1]:.2%}**. "
+            f"Наименьшее время у **{_fastest}**. Минимальная сумма повышений test loss у **{_smoothest}** "
+            "(при равенстве выбран первый). Малый разрыв train − test при низких обеих точностях "
+            "указывает на недообучение, а не на высокое качество. Вывод относится к одной инициализации, "
+            "небольшой подвыборке и пяти эпохам."
         )
     else:
-        _conclusion = mo.md("Все прогоны прерваны из-за нечисловых значений потерь.")
-    mo.vstack([mo.ui.table(cnn_rows, pagination=False), _conclusion])
-    return
+        _conclusion = "Все прогоны остановлены из-за нечисловых потерь."
+    mo.md(_conclusion)
+
+
+@app.cell(hide_code=True)
+def _():
+    mo.md("""
+    # Задание 4
+
+    Исследовать влияние размера мини-пакета и скорости обучения:
+    для SGD выполнить сетку из листинга 2.15 по две эпохи на конфигурацию.
+    Показать таблицу, тепловую карту и выводы об устойчивости и обобщении.
+
+    Параметры подбираются по validation, отдельно от test. Число эпох фиксировано:
+    маленький пакет даёт больше обновлений. Поэтому эксперимент отражает
+    одновременно шум градиента и число шагов.
+    """)
 
 
 @app.cell
 def _():
-    mo.md("""
-    ## Размер мини-пакета и скорость обучения
-
-    Для SGD перебираем сетку из листинга 2.15 по две эпохи на настройку.
-    Качество каждой конфигурации измеряем на validation. Сравнивая размеры
-    пакетов, учитываем, что за одинаковое число эпох меньший пакет даёт
-    больше обновлений весов.
-    """)
-    return
-
-
-@app.cell
-def _(fit, seed: int, train_data, val_data):
     batch_sizes: tuple[int, ...] = (16, 64, 256, 1024)
     learning_rates: tuple[float, ...] = (0.1, 0.01, 0.001, 0.0001)
-    grid_results: dict[tuple[int, float], tuple[dict[str, list[float]], float]] = {
-        (size, rate): fit("SGD", rate, size, 2, seed, train_data, val_data)
-        for size in batch_sizes
-        for rate in learning_rates
-    }
-    return batch_sizes, grid_results, learning_rates
+    grid_epochs: int = 2
+    return batch_sizes, grid_epochs, learning_rates
 
 
 @app.cell
 def _(
-    grid_results: dict[tuple[int, float], tuple[dict[str, list[float]], float]],
+    batch_sizes: tuple[int, ...],
+    fit,
+    grid_epochs: int,
+    learning_rates: tuple[float, ...],
+    seed: int,
+    train_data: tuple[Tensor, Tensor],
+    val_data: tuple[Tensor, Tensor],
 ):
-    grid_rows: list[dict[str, int | str | float | None]] = []
+    grid_results: dict[tuple[int, float], tuple[dict[str, list[float]], float]] = {}
+    for _size in batch_sizes:
+        for _rate in learning_rates:
+            grid_results[(_size, _rate)] = fit(
+                "SGD", _rate, _size, grid_epochs, seed, train_data, val_data
+            )
+    return (grid_results,)
+
+
+@app.cell
+def _(
+    grid_epochs: int,
+    grid_results: dict[tuple[int, float], tuple[dict[str, list[float]], float]],
+    train_data: tuple[Tensor, Tensor],
+):
+    grid_rows: list[dict[str, int | float | str]] = []
     for (_size, _rate), (_history, _seconds) in grid_results.items():
-        _loss: float = _history["holdout_loss"][-1]
-        _accuracy: float = _history["holdout_accuracy"][-1]
-        _finite: bool = (
-            len(_history["holdout_loss"]) == 2
-            and isfinite(_history["train_loss"][-1])
-            and isfinite(_loss)
+        _finite: bool = len(_history["train_loss"]) == grid_epochs and all(
+            isfinite(value)
+            for value in _history["train_loss"] + _history["holdout_loss"]
         )
         grid_rows.append(
             {
                 "Размер пакета": _size,
-                "Шаг η": _rate,
-                "Validation accuracy, %": round(_accuracy * 100, 2)
-                if _finite
-                else None,
-                "Validation loss": round(_loss, 4) if _finite else None,
-                "Δ loss за вторую эпоху": (
-                    round(_loss - _history["holdout_loss"][0], 4) if _finite else None
-                ),
-                "Обучение, с": round(_seconds, 2),
-                "Потери конечны": "Да" if _finite else "Нет",
+                "η": _rate,
+                "Обновлений": len(_history["train_loss"])
+                * ((len(train_data[1]) + _size - 1) // _size),
+                "Train loss": _history["train_loss"][-1],
+                "Validation loss": _history["holdout_loss"][-1],
+                "Validation accuracy, %": 100 * _history["holdout_accuracy"][-1],
+                "Train − validation, п.п.": 100
+                * (_history["train_accuracy"][-1] - _history["holdout_accuracy"][-1]),
+                "Δ validation loss": _history["holdout_loss"][-1]
+                - _history["holdout_loss"][0],
+                "Время, с": _seconds,
+                "Статус": "Конечные потери" if _finite else "Расходимость",
             }
         )
     mo.ui.table(grid_rows, pagination=False)
-    return
+    return (grid_rows,)
 
 
 @app.cell
@@ -769,90 +936,97 @@ def _(
     grid_results: dict[tuple[int, float], tuple[dict[str, list[float]], float]],
     learning_rates: tuple[float, ...],
 ):
-    _quality: NDArray[np.float64] = np.array(
+    grid_quality: list[list[float]] = [
         [
-            [
-                100 * grid_results[(size, rate)][0]["holdout_accuracy"][-1]
-                if len(grid_results[(size, rate)][0]["train_loss"]) == 2
-                and isfinite(grid_results[(size, rate)][0]["train_loss"][-1])
-                else np.nan
-                for rate in learning_rates
-            ]
-            for size in batch_sizes
+            100 * grid_results[(size, rate)][0]["holdout_accuracy"][-1]
+            if isfinite(grid_results[(size, rate)][0]["holdout_loss"][-1])
+            else float("nan")
+            for rate in learning_rates
         ]
-    )
-    grid_fig: Figure = plt.figure(figsize=(7, 5), layout="constrained")
-    _ax = grid_fig.add_subplot()
-    _heatmap = _ax.imshow(_quality, cmap="viridis")
-    grid_fig.colorbar(_heatmap, ax=_ax, label="Точность на validation, %")
-    _ax.set(
+        for size in batch_sizes
+    ]
+    heatmap_figure: Figure = plt.figure(figsize=(8, 5), layout="constrained")
+    _axis: Axes = heatmap_figure.add_subplot()
+    _heatmap = _axis.imshow(grid_quality, cmap="viridis")
+    heatmap_figure.colorbar(_heatmap, ax=_axis, label="Validation accuracy, %")
+    _axis.set(
         xlabel="Скорость обучения η",
-        ylabel="Размер пакета",
+        ylabel="Размер мини-пакета",
         title="SGD после двух эпох",
         xticks=range(len(learning_rates)),
-        xticklabels=[f"{rate:g}" for rate in learning_rates],
+        xticklabels=[str(rate) for rate in learning_rates],
         yticks=range(len(batch_sizes)),
         yticklabels=[str(size) for size in batch_sizes],
     )
-    for (_row, _col), _value in np.ndenumerate(_quality):
-        _label: str = f"{_value:.1f}" if isfinite(_value) else "Сбой"
-        _ax.text(
-            _col,
-            _row,
-            _label,
-            ha="center",
-            va="center",
-            color="white",
-            bbox={"facecolor": "black", "alpha": 0.5, "edgecolor": "none"},
-        )
-    show_figure(grid_fig, "Тепловая карта точности SGD на валидационной выборке")
-    return
+    for _row in range(len(batch_sizes)):
+        for _col in range(len(learning_rates)):
+            _value: float = grid_quality[_row][_col]
+            _axis.text(
+                _col,
+                _row,
+                f"{_value:.1f}" if isfinite(_value) else "Сбой",
+                ha="center",
+                va="center",
+                color="white",
+                bbox={"facecolor": "black", "alpha": 0.5, "edgecolor": "none"},
+            )
+    plt.show()
+    mo.as_html(heatmap_figure)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(
     batch_sizes: tuple[int, ...],
-    grid_results: dict[tuple[int, float], tuple[dict[str, list[float]], float]],
+    grid_rows: list[dict[str, int | float | str]],
 ):
-    _usable: list[tuple[int, float]] = [
-        (size, rate)
-        for (size, rate), (history, _) in grid_results.items()
-        if len(history["holdout_loss"]) == 2
-        and isfinite(history["train_loss"][-1])
-        and isfinite(history["holdout_loss"][-1])
-        and history["holdout_loss"][-1] < history["holdout_loss"][0]
+    _valid: list[dict[str, int | float | str]] = [
+        row for row in grid_rows if row["Статус"] == "Конечные потери"
     ]
-    _nondescending: int = len(grid_results) - len(_usable)
-    if _usable:
-        _best_size, _best_rate = max(
-            _usable, key=lambda config: grid_results[config][0]["holdout_accuracy"][-1]
+    _conclusion: str
+    if _valid:
+        _best: dict[str, int | float | str] = max(
+            _valid, key=lambda row: float(row["Validation accuracy, %"])
         )
-        _best_accuracy: float = grid_results[(_best_size, _best_rate)][0][
-            "holdout_accuracy"
-        ][-1]
-        _smallest: int = min(batch_sizes)
-        _small_accuracy: float = grid_results[(_smallest, _best_rate)][0][
-            "holdout_accuracy"
-        ][-1]
-        _good_rates: str = ", ".join(
-            f"{rate:g}" for rate in sorted({rate for _, rate in _usable})
+        _decreasing: list[float] = sorted(
+            {float(row["η"]) for row in _valid if float(row["Δ validation loss"]) < 0}
         )
-        _grid_note: str = (
-            f"Потери на validation уменьшились на второй эпохе при шагах **{_good_rates}** "
-            f"хотя бы для одного размера пакета. Для **{_nondescending}** сочетаний снижения "
-            f"не наблюдалось. Среди сочетаний со снижением потерь максимальная точность "
-            f"**{_best_accuracy:.2%}** получилась при пакете **{_best_size}** "
-            f"и шаге **{_best_rate:g}**. При том же шаге минимальный пакет "
-            f"**{_smallest}** дал **{_small_accuracy:.2%}**. "
-            "Очень малый шаг ограничивает продвижение за две эпохи, а чрезмерно "
-            "большой шаг может вызвать колебания или расходимость."
+        _same_rate: list[dict[str, int | float | str]] = [
+            row for row in grid_rows if row["η"] == _best["η"]
+        ]
+        _small: dict[str, int | float | str] = next(
+            row for row in _same_rate if row["Размер пакета"] == min(batch_sizes)
         )
+        _large: dict[str, int | float | str] = next(
+            row for row in _same_rate if row["Размер пакета"] == max(batch_sizes)
+        )
+        _comparison: str = (
+            "Сравнение крайних пакетов ограничено расходимостью одного из прогонов."
+        )
+        if _small["Статус"] == _large["Статус"] == "Конечные потери":
+            _comparison = (
+                "Ухудшение качества при минимальном пакете относительно максимального наблюдается."
+                if float(_small["Validation accuracy, %"])
+                < float(_large["Validation accuracy, %"])
+                else "Ухудшение качества при минимальном пакете относительно максимального не наблюдается."
+            )
+        _conclusion = f"""
+        Лучшая validation accuracy: **{float(_best["Validation accuracy, %"]):.2f}%**,
+        пакет **{_best["Размер пакета"]}**, шаг **{_best["η"]}**.
+        Снижение validation loss на второй эпохе хотя бы при одном пакете:
+        η **{", ".join(str(rate) for rate in _decreasing) or "—"}**.
+
+        При шаге {_best["η"]} минимальный пакет дал **{float(_small["Validation accuracy, %"]):.2f}%**,
+        максимальный — **{float(_large["Validation accuracy, %"]):.2f}%**. {_comparison}
+
+        Малый шаг ограничивает продвижение за две эпохи. Большой шаг может
+        вызывать колебания или рост потерь, что проверяется по таблице.
+        Малые пакеты дают более шумный градиент, но больше обновлений за эпоху;
+        крупные уменьшают шум и число обновлений. Для окончательного сравнения
+        нужны несколько seed и более длительное обучение.
+        """
     else:
-        _grid_note = (
-            "Во всех сочетаниях потери на validation не снизились на второй эпохе."
-        )
-    mo.md(_grid_note)
-    return
+        _conclusion = "Конфигураций с конечными потерями нет; требуется уменьшить шаг."
+    mo.md(_conclusion)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,309 @@
+{
+  "levy": [
+    {
+      "method": "SGD",
+      "rate": 0.03,
+      "final_rate": 0.0003,
+      "x": 1.0,
+      "y": 1.0,
+      "loss": 1.3497838043956716e-31,
+      "gradient_norm": 6.925214497398443e-15,
+      "distance": 0.0,
+      "within_tolerance": "Да",
+      "increases": 76
+    },
+    {
+      "method": "Momentum",
+      "rate": 0.02425,
+      "final_rate": 0.0002425,
+      "x": 0.9999999973564084,
+      "y": 0.9999994188223055,
+      "loss": 3.3839527153037956e-13,
+      "gradient_norm": 1.2556382610389382e-06,
+      "distance": 5.811837069206886e-07,
+      "within_tolerance": "Да",
+      "increases": 88
+    },
+    {
+      "method": "Adam",
+      "rate": 0.375,
+      "final_rate": 0.00375,
+      "x": 0.9999999898612374,
+      "y": 0.9999999395764815,
+      "loss": 1.2884666289769626e-14,
+      "gradient_norm": 1.82546238095429e-06,
+      "distance": 6.126823073814111e-08,
+      "within_tolerance": "Да",
+      "increases": 110
+    },
+    {
+      "method": "AdamW",
+      "rate": 0.35,
+      "final_rate": 0.0034999999999999996,
+      "x": 0.9998970392646299,
+      "y": 0.9986752944513274,
+      "loss": 2.707209991584597e-06,
+      "gradient_norm": 0.018686043794039105,
+      "distance": 0.0013287007577750128,
+      "within_tolerance": "Да",
+      "increases": 96
+    }
+  ],
+  "dataset": [
+    {
+      "split": "Train",
+      "count": 5000,
+      "classes": 100
+    },
+    {
+      "split": "Validation",
+      "count": 1000,
+      "classes": 100
+    },
+    {
+      "split": "Test",
+      "count": 2000,
+      "classes": 100
+    }
+  ],
+  "cnn": [
+    {
+      "method": "SGD",
+      "rate": 0.05,
+      "train_loss": 4.424226873016358,
+      "train_accuracy": 3.56,
+      "test_loss": 4.439489696502686,
+      "test_accuracy": 3.45,
+      "test_error": 96.55,
+      "gap": 0.10999999999999968,
+      "seconds": 1.7939805000205524
+    },
+    {
+      "method": "Momentum",
+      "rate": 0.05,
+      "train_loss": 3.201438389968872,
+      "train_accuracy": 22.98,
+      "test_loss": 3.7480032444000244,
+      "test_accuracy": 14.249999999999998,
+      "test_error": 85.75,
+      "gap": 8.730000000000002,
+      "seconds": 1.5196134589496069
+    },
+    {
+      "method": "Adam",
+      "rate": 0.001,
+      "train_loss": 2.9903231578826905,
+      "train_accuracy": 27.3,
+      "test_loss": 3.6245037727355958,
+      "test_accuracy": 17.45,
+      "test_error": 82.55,
+      "gap": 9.850000000000003,
+      "seconds": 1.6076491250423715
+    },
+    {
+      "method": "AdamW",
+      "rate": 0.001,
+      "train_loss": 2.988531663131714,
+      "train_accuracy": 27.639999999999997,
+      "test_loss": 3.623142545700073,
+      "test_accuracy": 17.349999999999998,
+      "test_error": 82.65,
+      "gap": 10.29,
+      "seconds": 1.61591870902339
+    }
+  ],
+  "grid": [
+    {
+      "batch": 16,
+      "rate": 0.1,
+      "updates": 626,
+      "train_loss": 3.6624135696411133,
+      "val_loss": 3.9324463958740234,
+      "val_accuracy": 9.9,
+      "gap": 3.7000000000000006,
+      "val_loss_change": -0.34071344757080047,
+      "seconds": 1.6310534169897437,
+      "status": "Конечные потери"
+    },
+    {
+      "batch": 16,
+      "rate": 0.01,
+      "updates": 626,
+      "train_loss": 4.469921257781983,
+      "val_loss": 4.49334838104248,
+      "val_accuracy": 3.2,
+      "gap": 0.3799999999999998,
+      "val_loss_change": -0.09098553085327143,
+      "seconds": 1.5826946659944952,
+      "status": "Конечные потери"
+    },
+    {
+      "batch": 16,
+      "rate": 0.001,
+      "updates": 626,
+      "train_loss": 4.602198416137695,
+      "val_loss": 4.602649806976318,
+      "val_accuracy": 1.0,
+      "gap": 0.26,
+      "val_loss_change": -0.002206226348876683,
+      "seconds": 1.592685249983333,
+      "status": "Конечные потери"
+    },
+    {
+      "batch": 16,
+      "rate": 0.0001,
+      "updates": 626,
+      "train_loss": 4.607037934875488,
+      "val_loss": 4.606814041137695,
+      "val_accuracy": 0.8,
+      "gap": 0.23999999999999994,
+      "val_loss_change": -0.0002633857727056821,
+      "seconds": 1.595938166952692,
+      "status": "Конечные потери"
+    },
+    {
+      "batch": 64,
+      "rate": 0.1,
+      "updates": 158,
+      "train_loss": 4.51620775756836,
+      "val_loss": 4.646249492645263,
+      "val_accuracy": 4.1000000000000005,
+      "gap": 0.2999999999999996,
+      "val_loss_change": 0.12321735000610357,
+      "seconds": 0.7488105000229552,
+      "status": "Конечные потери"
+    },
+    {
+      "batch": 64,
+      "rate": 0.01,
+      "updates": 158,
+      "train_loss": 4.594656474304199,
+      "val_loss": 4.596211444854736,
+      "val_accuracy": 1.0,
+      "gap": 0.6199999999999999,
+      "val_loss_change": -0.005416168212890149,
+      "seconds": 0.7262647919706069,
+      "status": "Конечные потери"
+    },
+    {
+      "batch": 64,
+      "rate": 0.001,
+      "updates": 158,
+      "train_loss": 4.606147682189941,
+      "val_loss": 4.606047248840332,
+      "val_accuracy": 0.8,
+      "gap": 0.31999999999999995,
+      "val_loss_change": -0.0006338844299316193,
+      "seconds": 0.746874290984124,
+      "status": "Конечные потери"
+    },
+    {
+      "batch": 64,
+      "rate": 0.0001,
+      "updates": 158,
+      "train_loss": 4.607496112823486,
+      "val_loss": 4.607210338592529,
+      "val_accuracy": 0.8,
+      "gap": 0.17999999999999994,
+      "val_loss_change": -6.73370361328196e-05,
+      "seconds": 0.728189250046853,
+      "status": "Конечные потери"
+    },
+    {
+      "batch": 256,
+      "rate": 0.1,
+      "updates": 40,
+      "train_loss": 4.561098458099365,
+      "val_loss": 4.567677356719971,
+      "val_accuracy": 2.4,
+      "gap": -0.11999999999999997,
+      "val_loss_change": -0.026032516479491896,
+      "seconds": 0.5479500000365078,
+      "status": "Конечные потери"
+    },
+    {
+      "batch": 256,
+      "rate": 0.01,
+      "updates": 40,
+      "train_loss": 4.604012084960938,
+      "val_loss": 4.604193134307861,
+      "val_accuracy": 1.2,
+      "gap": 0.0,
+      "val_loss_change": -0.0015014457702635653,
+      "seconds": 0.5060752910212614,
+      "status": "Конечные потери"
+    },
+    {
+      "batch": 256,
+      "rate": 0.001,
+      "updates": 40,
+      "train_loss": 4.6072549049377445,
+      "val_loss": 4.607000381469726,
+      "val_accuracy": 0.7000000000000001,
+      "gap": 0.32000000000000006,
+      "val_loss_change": -0.00017173767089850855,
+      "seconds": 0.5172124999808148,
+      "status": "Конечные потери"
+    },
+    {
+      "batch": 256,
+      "rate": 0.0001,
+      "updates": 40,
+      "train_loss": 4.607612739562988,
+      "val_loss": 4.6073109169006345,
+      "val_accuracy": 0.8,
+      "gap": 0.17999999999999994,
+      "val_loss_change": -1.7379760742564088e-05,
+      "seconds": 0.5085532499942929,
+      "status": "Конечные потери"
+    },
+    {
+      "batch": 1024,
+      "rate": 0.1,
+      "updates": 10,
+      "train_loss": 4.599277433013916,
+      "val_loss": 4.600132648468017,
+      "val_accuracy": 0.8999999999999999,
+      "gap": 0.42000000000000004,
+      "val_loss_change": -0.0033647727966306107,
+      "seconds": 0.6724342500092462,
+      "status": "Конечные потери"
+    },
+    {
+      "batch": 1024,
+      "rate": 0.01,
+      "updates": 10,
+      "train_loss": 4.606680889892578,
+      "val_loss": 4.606504688262939,
+      "val_accuracy": 0.8,
+      "gap": 0.26,
+      "val_loss_change": -0.00041466140747115077,
+      "seconds": 0.45025862503098324,
+      "status": "Конечные потери"
+    },
+    {
+      "batch": 1024,
+      "rate": 0.001,
+      "updates": 10,
+      "train_loss": 4.607553189849853,
+      "val_loss": 4.607259365081787,
+      "val_accuracy": 0.8,
+      "gap": 0.17999999999999994,
+      "val_loss_change": -4.3228149413820915e-05,
+      "seconds": 0.4450969159952365,
+      "status": "Конечные потери"
+    },
+    {
+      "batch": 1024,
+      "rate": 0.0001,
+      "updates": 10,
+      "train_loss": 4.607642945861817,
+      "val_loss": 4.607337242126465,
+      "val_accuracy": 0.8,
+      "gap": 0.17999999999999994,
+      "val_loss_change": -4.344940185418977e-06,
+      "seconds": 0.44083404197590426,
+      "status": "Конечные потери"
+    }
+  ]
+}

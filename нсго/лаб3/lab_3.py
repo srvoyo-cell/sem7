@@ -4,7 +4,7 @@ __generated_with = "0.25.2"
 app = marimo.App(width="medium")
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _():
     import gzip
     from hashlib import sha256
@@ -41,7 +41,7 @@ def _():
     )
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md("""
     # Лабораторная работа № 3. Анализ тензорных данных с использованием свёрточных нейронных сетей
@@ -55,7 +55,7 @@ def _(mo):
     """)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
     ## Математическая постановка
@@ -181,7 +181,15 @@ def _(F, nn, torch):
 
 
 @app.cell
-def _(channels, classes, make_cnn, nn, output_length, side, torch):
+def _(
+    channels: tuple[int, ...],
+    classes: int,
+    make_cnn,
+    nn,
+    output_length,
+    side: int,
+    torch,
+):
     _model: nn.Sequential = make_cnn(channels, classes)
     _model.eval()
     _length: int = side
@@ -255,7 +263,12 @@ def _(channels, classes, make_cnn, nn, output_length, side, torch):
 
 
 @app.cell
-def _(architecture_matches, architecture_rows, mo, parameter_count):
+def _(
+    architecture_matches: bool,
+    architecture_rows: list[dict[str, str | int | bool]],
+    mo,
+    parameter_count: int,
+):
     mo.vstack(
         [
             mo.md(
@@ -284,7 +297,7 @@ def _(architecture_matches, architecture_rows, mo, parameter_count):
 
 
 @app.cell
-def _(F, manual_correlation, mo, seed, torch):
+def _(F, manual_correlation, mo, seed: int, torch):
     _generator: torch.Generator = torch.Generator().manual_seed(seed)
     _inputs: torch.Tensor = torch.randn(
         2, 1, 8, 8, generator=_generator, dtype=torch.float64
@@ -312,7 +325,6 @@ def _(F, manual_correlation, mo, seed, torch):
         **torch.allclose(atol=1e-5)**: **{"да" if correlation_matches else "нет"}**.
         """
     )
-    return correlation_error, correlation_matches
 
 
 @app.cell
@@ -365,7 +377,12 @@ def _(download_usps, torch):
         2007,
         "8dacc3c6e136af6c3488de9e5113a7daf140c8c2f1f0b61c54ee02f03f1a962f",
     )
-    return usps_test_images, usps_test_labels, usps_train_images, usps_train_labels
+    return (
+        usps_test_images,
+        usps_test_labels,
+        usps_train_images,
+        usps_train_labels,
+    )
 
 
 @app.cell
@@ -414,14 +431,14 @@ def _(DataLoader, nn, torch):
 def _(
     DataLoader,
     TensorDataset,
-    channels,
-    classes,
-    epochs,
-    learning_rate,
+    channels: tuple[int, ...],
+    classes: int,
+    epochs: int,
+    learning_rate: float,
     make_cnn,
     measure_epoch,
     nn,
-    seed,
+    seed: int,
     torch,
     usps_test_images,
     usps_test_labels,
@@ -458,13 +475,13 @@ def _(
 
 @app.cell
 def _(
-    render_figure,
     Axes,
     Figure,
-    history,
+    history: list[tuple[float, float, float, float]],
     mo,
-    parameter_count,
+    parameter_count: int,
     plt,
+    render_figure,
     usps_test_labels,
     usps_train_labels,
 ):
@@ -535,12 +552,12 @@ def _(
 
 @app.cell
 def _(
-    render_figure,
     Axes,
     Figure,
     mo,
     nn,
     plt,
+    render_figure,
     torch,
     trained_model,
     usps_test_images,

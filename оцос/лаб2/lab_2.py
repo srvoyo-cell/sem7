@@ -29,12 +29,8 @@ def _():
     фильтра и когерентность независимых шумов. Выполняются пункты 1–5,
     контрольные вопросы 1–8 и дополнительный пункт 6 с ФНЧ Чебышёва I рода.
     Исследуемый аспект варианта — влияние длинной реализации.
-
-    Источники: «ЛР2_ОЦОС_2026_Задание.pdf» и
-    «ЛР2_ОЦОС_2026_структура_отчета.pdf» в каталоге этого ноутбука.
-    По указанию пользователя реализация выполнена в marimo.
-    Формулы в задании не нумерованы; ниже используются ссылки на пункты.
     """)
+    return
 
 
 @app.cell
@@ -238,10 +234,17 @@ def _():
     Поэтому теоретическая СПМ равна $|H|^2$, без множителя 2.
     Сетка БПФ $[-\pi,\pi)$ эквивалентна заданному интервалу $(-\pi,\pi]$.
     """)
+    return
 
 
 @app.cell
-def _(cutoff, filter_order, sample_count, seed, white_noise):
+def _(
+    cutoff: float,
+    filter_order: int,
+    sample_count: int,
+    seed: int,
+    white_noise,
+):
     x: RealArray = white_noise(sample_count, seed)
     b: RealArray
     a: RealArray
@@ -261,11 +264,18 @@ def _(cutoff, filter_order, sample_count, seed, white_noise):
             mo.ui.table(signal_statistics, selection=None),
         ]
     )
-    return a, b, response, response_omega, signal_statistics, x, y
+    return a, b, response, response_omega, x, y
 
 
 @app.cell
-def _(cutoff, response, response_omega, sample_count, x, y):
+def _(
+    cutoff: float,
+    response: ComplexArray,
+    response_omega: RealArray,
+    sample_count: int,
+    x: RealArray,
+    y: RealArray,
+):
     _fig: Figure
     _axes: NDArray[np.object_]
     _fig, _axes = plt.subplots(3, 1, figsize=(10, 8), layout="constrained")
@@ -285,6 +295,7 @@ def _(cutoff, response, response_omega, sample_count, x, y):
     _axes[2].legend()
     plt.show()
     mo.output.append(_fig)
+    return
 
 
 @app.cell(hide_code=True)
@@ -301,10 +312,19 @@ def _():
     а в NumPy нужно вызвать `correlate(y, x)`. Положительный лаг означает
     запаздывание выхода. Для сравнения ширины АКФ дополнительно нормируются на $R[0]$.
     """)
+    return
 
 
 @app.cell
-def _(a, acf_direct, acf_fft, b, sample_count, x, y):
+def _(
+    a: RealArray,
+    acf_direct,
+    acf_fft,
+    b: RealArray,
+    sample_count: int,
+    x: RealArray,
+    y: RealArray,
+):
     acf_x_direct: RealArray = acf_direct(x)
     acf_y_direct: RealArray = acf_direct(y)
     acf_x: RealArray = acf_fft(x)
@@ -358,14 +378,14 @@ def _(a, acf_direct, acf_fft, b, sample_count, x, y):
 
 @app.cell
 def _(
-    acf_x,
-    acf_x_direct,
-    acf_y,
-    acf_y_direct,
-    cross_xy,
-    impulse_response,
-    lags,
-    sample_count,
+    acf_x: RealArray,
+    acf_x_direct: RealArray,
+    acf_y: RealArray,
+    acf_y_direct: RealArray,
+    cross_xy: RealArray,
+    impulse_response: RealArray,
+    lags: IntArray,
+    sample_count: int,
 ):
     _fig: Figure
     _axes: NDArray[np.object_]
@@ -399,10 +419,11 @@ def _(
         _axis.grid(alpha=0.25)
     plt.show()
     mo.output.append(_fig)
+    return
 
 
 @app.cell(hide_code=True)
-def _(cross_peak, half_width_x, half_width_y):
+def _(cross_peak: int, half_width_x: int, half_width_y: int):
     mo.md(f"""
     Ширина до первого пересечения уровня 0,5: x — **{half_width_x}**, y —
     **{half_width_y}** отсчёта. ФНЧ подавляет быстрые изменения, соседние
@@ -411,6 +432,7 @@ def _(cross_peak, half_width_x, half_width_y):
     отклика причинного фильтра. Малые расхождения с h[m] связаны с конечной
     длиной реализации, центрированием и начальным переходным процессом.
     """)
+    return
 
 
 @app.cell(hide_code=True)
@@ -429,22 +451,23 @@ def _():
     дисперсии оценки. DC исключён из метрик из-за удаления среднего.
     RMSE в дБ вычисляется на собственной сетке Уэлча.
     """)
+    return
 
 
 @app.cell
 def _(
-    a,
-    b,
-    cutoff,
-    overlap_count,
+    a: RealArray,
+    b: RealArray,
+    cutoff: float,
+    overlap_count: int,
     periodogram,
-    sampling_rate,
-    segment_length,
+    sampling_rate: float,
+    segment_length: int,
     spectral_metrics,
     welch_density,
-    window_name,
-    x,
-    y,
+    window_name: str,
+    x: RealArray,
+    y: RealArray,
 ):
     omega_p: RealArray
     psd_x_p: RealArray
@@ -502,7 +525,16 @@ def _(
 
 
 @app.cell
-def _(omega_p, omega_w, power_db, psd_x_p, psd_x_w, psd_y_p, psd_y_w, theory_y):
+def _(
+    omega_p: RealArray,
+    omega_w: RealArray,
+    power_db,
+    psd_x_p: RealArray,
+    psd_x_w: RealArray,
+    psd_y_p: RealArray,
+    psd_y_w: RealArray,
+    theory_y: RealArray,
+):
     _fig: Figure
     _axes: NDArray[np.object_]
     _fig, _axes = plt.subplots(3, 1, figsize=(10, 10), layout="constrained")
@@ -525,17 +557,18 @@ def _(omega_p, omega_w, power_db, psd_x_p, psd_x_w, psd_y_p, psd_y_w, theory_y):
         _axis.grid(alpha=0.25)
     plt.show()
     mo.output.append(_fig)
+    return
 
 
 @app.cell
 def _(
-    overlap_count,
-    sample_count,
-    sampling_rate,
-    seed,
-    segment_length,
+    overlap_count: int,
+    sample_count: int,
+    sampling_rate: float,
+    seed: int,
+    segment_length: int,
     white_noise,
-    window_name,
+    window_name: str,
 ):
     noise_u: RealArray = white_noise(sample_count, seed + 1)
     noise_v: RealArray = white_noise(sample_count, seed + 2)
@@ -583,11 +616,18 @@ def _(
         _axis.legend()
     plt.show()
     mo.output.append(_fig)
-    return coherence_max, coherence_mean, coherence_uv, cross_spectrum
+    return coherence_max, coherence_mean
 
 
 @app.cell(hide_code=True)
-def _(coherence_max, coherence_mean, rmse_db, segment_count, variance_p, variance_w):
+def _(
+    coherence_max: float,
+    coherence_mean: float,
+    rmse_db: float,
+    segment_count: int,
+    variance_p: float,
+    variance_w: float,
+):
     mo.md(f"""
     RMSE Уэлча относительно теории в полосе: **{rmse_db:.3f} дБ**.
     Частотный разброс периодограммы / Уэлча: **{variance_p / variance_w:.2f}**.
@@ -600,6 +640,7 @@ def _(coherence_max, coherence_mean, rmse_db, segment_count, variance_p, varianc
     не доказывает связь. Нулевая когерентность означает отсутствие линейной
     связи на частоте, а не отсутствие любой нелинейной зависимости.
     """)
+    return
 
 
 @app.cell(hide_code=True)
@@ -614,22 +655,23 @@ def _():
     не устраняет её случайный разброс. Разрешение Уэлча определяется L;
     увеличение N при фиксированном L позволяет усреднить больше сегментов.
     """)
+    return
 
 
 @app.cell
 def _(
-    a,
-    b,
-    cutoff,
-    overlap_count,
+    a: RealArray,
+    b: RealArray,
+    cutoff: float,
+    overlap_count: int,
     periodogram,
-    sample_count,
-    sampling_rate,
-    segment_length,
+    sample_count: int,
+    sampling_rate: float,
+    segment_length: int,
     spectral_metrics,
     welch_density,
-    window_name,
-    y,
+    window_name: str,
+    y: RealArray,
 ):
     length_rows: list[Row] = []
     _length: int
@@ -660,7 +702,7 @@ def _(
             }
         )
     mo.ui.table(length_rows, selection=None)
-    return (length_rows,)
+    return
 
 
 @app.cell(hide_code=True)
@@ -673,23 +715,24 @@ def _():
     −3,01 дБ: одинаковый Wn не означает одинаковую частоту уровня −3 дБ.
     Оба фильтра обрабатывают одну реализацию x с нулевым начальным состоянием.
     """)
+    return
 
 
 @app.cell
 def _(
     acf_fft,
-    cutoff,
-    filter_order,
-    omega_p,
-    omega_w,
-    overlap_count,
+    cutoff: float,
+    filter_order: int,
+    omega_p: RealArray,
+    omega_w: RealArray,
+    overlap_count: int,
     periodogram,
-    sampling_rate,
-    segment_length,
+    sampling_rate: float,
+    segment_length: int,
     spectral_metrics,
     welch_density,
-    window_name,
-    x,
+    window_name: str,
+    x: RealArray,
 ):
     ripple_db: float = 1.0
     b_alt: RealArray
@@ -710,26 +753,26 @@ def _(
         omega_p, psd_alt_p, omega_w, psd_alt_w, theory_alt, cutoff
     )
     mo.as_html({"b Чебышёва": b_alt, "a Чебышёва": a_alt, "y_alt[:10]": y_alt[:10]})
-    return acf_alt, alt_metrics, psd_alt_p, psd_alt_w, response_alt, theory_alt, y_alt
+    return acf_alt, alt_metrics, psd_alt_p, psd_alt_w, theory_alt
 
 
 @app.cell
 def _(
-    acf_alt,
-    acf_y,
-    alt_metrics,
-    lags,
-    omega_p,
-    omega_w,
+    acf_alt: RealArray,
+    acf_y: RealArray,
+    alt_metrics: tuple[float, float, float],
+    lags: IntArray,
+    omega_p: RealArray,
+    omega_w: RealArray,
     power_db,
-    psd_alt_p,
-    psd_alt_w,
-    psd_y_w,
-    rmse_db,
-    theory_alt,
-    theory_y,
-    variance_p,
-    variance_w,
+    psd_alt_p: RealArray,
+    psd_alt_w: RealArray,
+    psd_y_w: RealArray,
+    rmse_db: float,
+    theory_alt: RealArray,
+    theory_y: RealArray,
+    variance_p: float,
+    variance_w: float,
 ):
     _fig: Figure
     _axes: NDArray[np.object_]
@@ -780,6 +823,7 @@ def _(
         selection=None,
     )
     mo.vstack([_fig, _comparison_table])
+    return
 
 
 @app.cell(hide_code=True)
@@ -834,10 +878,22 @@ def _():
     пульсациях в обеих полосах; линейно-фазовый КИХ — когда важна постоянная
     групповая задержка, обычно ценой большего порядка.
     """)
+    return
 
 
 @app.cell
-def _(a, acf_x, acf_y, b, omega_w, psd_x_p, psd_y_p, sample_count, x, y):
+def _(
+    a: RealArray,
+    acf_x: RealArray,
+    acf_y: RealArray,
+    b: RealArray,
+    omega_w: RealArray,
+    psd_x_p: RealArray,
+    psd_y_p: RealArray,
+    sample_count: int,
+    x: RealArray,
+    y: RealArray,
+):
     parseval_error_x: float = abs(float(np.mean(psd_x_p)) - float(np.var(x)))
     parseval_error_y: float = abs(float(np.mean(psd_y_p)) - float(np.var(y)))
     acf_zero_error_x: float = abs(float(acf_x[sample_count - 1]) - float(np.var(x)))
@@ -866,19 +922,19 @@ def _(a, acf_x, acf_y, b, omega_w, psd_x_p, psd_y_p, sample_count, x, y):
         ],
         selection=None,
     )
-    return parseval_error_x, parseval_error_y, pole_radius, theoretical_variance_y
+    return (theoretical_variance_y,)
 
 
 @app.cell(hide_code=True)
 def _(
-    acf_error_x,
-    acf_error_y,
-    rmse_db,
-    segment_count,
-    theoretical_variance_y,
-    variance_p,
-    variance_w,
-    y,
+    acf_error_x: float,
+    acf_error_y: float,
+    rmse_db: float,
+    segment_count: int,
+    theoretical_variance_y: float,
+    variance_p: float,
+    variance_w: float,
+    y: RealArray,
 ):
     mo.md(f"""
     ## Итоги вычислений
@@ -892,6 +948,7 @@ def _(
     Сравнение с Чебышёвым показывает влияние формы АЧХ на СПМ и АКФ.
     Все результаты и графики отображаются в ноутбуке без экспорта файлов.
     """)
+    return
 
 
 if __name__ == "__main__":

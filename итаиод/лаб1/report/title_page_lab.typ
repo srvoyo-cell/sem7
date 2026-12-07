@@ -1,4 +1,4 @@
-#let title_page(номер_лабы, название_предмета, вариант, проверил: ()) = {
+#let title_page(номер_лабы, название_предмета, вариант, тема: none, проверил: ()) = {
   set text(font: "Times New Roman", size: 14pt)
   set par(first-line-indent: 0pt, justify: false, leading: 0.5em, spacing: 0pt)
   block(height: 25.7cm, width: 100%)[
@@ -16,6 +16,7 @@
     #align(center)[
       Лабораторная работа № #номер_лабы \
       по курсу *«#название_предмета»* \
+      #if тема != none [*«#тема»*#linebreak()]
       Вариант #вариант
     ]
     #v(1fr)
