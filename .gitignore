@@ -2,4 +2,5 @@ dataset/*
 .venv
 .ruff_cache
 __marimo__
+.ipynb_checkpoints/
 tmp
