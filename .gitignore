@@ -3,4 +3,5 @@ dataset/*
 .ruff_cache
 __marimo__
 .ipynb_checkpoints/
+.DS_Store
 tmp
