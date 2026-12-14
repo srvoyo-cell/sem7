@@ -1,11 +1,16 @@
 {
   "versions": {
+    "python": "3.13.15",
     "torch": "2.15.0",
-    "marimo": "0.25.2",
     "numpy": "2.5.4",
     "matplotlib": "3.11.2"
   },
-  "device": "mps",
+  "device": "cpu",
+  "seeds": [
+    7,
+    19,
+    41
+  ],
   "parameters": [
     {
       "layer": "RNN",
@@ -33,356 +38,425 @@
       "actual": 31488
     }
   ],
-  "rnn_error": 0.0,
+  "rnn_error": 0,
+  "rnn_final": 0,
   "slopes": [
     {
       "alpha": 0.9,
-      "fit": -0.10536051565782635,
-      "expected": -0.10536051565782628
+      "fit": -0.1053605,
+      "expected": -0.1053605,
+      "error": 3.55e-15
     },
     {
-      "alpha": 1.0,
-      "fit": -5.842380041800794e-17,
-      "expected": 0.0
+      "alpha": 1,
+      "fit": 0,
+      "expected": 0,
+      "error": 5.55e-15
     },
     {
       "alpha": 1.5,
-      "fit": 0.4054651081081643,
-      "expected": 0.4054651081081644
+      "fit": 0.4054651,
+      "expected": 0.4054651,
+      "error": 3.55e-15
     }
   ],
   "clipping": [
     {
-      "threshold": 1.0,
-      "before": 9.6483154296875,
-      "after": 0.9999999403953552,
-      "error": 0.0
+      "threshold": 1,
+      "before": 9.64832,
+      "after": 1,
+      "error": 0
     },
     {
-      "threshold": 20.0,
-      "before": 9.6483154296875,
-      "after": 9.6483154296875,
-      "error": 0.0
+      "threshold": 20,
+      "before": 9.64832,
+      "after": 9.64832,
+      "error": 0
     }
   ],
   "cell_errors": [
     {
       "state": "LSTM h",
-      "error": 0.0
+      "error": 0
     },
     {
       "state": "LSTM c",
-      "error": 0.0
+      "error": 0
     },
     {
       "state": "GRU h",
-      "error": 5.960464477539063e-08
+      "error": 5.960464477539063e-8
     }
   ],
   "tbptt": [
     {
       "scheme": "Полный BPTT",
       "steps": 999,
-      "nodes": 12999,
-      "seconds": 0.113,
+      "nodes": 15000,
+      "seconds": 0.043,
       "mse": 0.42396
     },
     {
       "scheme": "TBPTT",
       "steps": 50,
-      "nodes": 662,
-      "seconds": 0.117,
+      "nodes": 765,
+      "seconds": 0.037,
       "mse": 0.42422
     }
   ],
   "leakage": [
     {
       "seed": 7,
-      "random": 0.06983692873079261,
-      "temporal": 0.07595095331010289,
+      "random": 0.07163,
+      "temporal": 0.07321,
       "shared_count": 36,
-      "shared_random": 0.06750821975336385,
-      "shared_temporal": 0.07265385140808846,
-      "delta": 0.005145631654724606
+      "shared_random": 0.06828,
+      "shared_temporal": 0.06845,
+      "delta": 0.00017
     },
     {
       "seed": 19,
-      "random": 0.06941078297099676,
-      "temporal": 0.07230700538273534,
+      "random": 0.07073,
+      "temporal": 0.07287,
       "shared_count": 36,
-      "shared_random": 0.06963321589284553,
-      "shared_temporal": 0.07321477862191599,
-      "delta": 0.0035815627290704533
+      "shared_random": 0.07546,
+      "shared_temporal": 0.06972,
+      "delta": -0.00574
     },
     {
       "seed": 41,
-      "random": 0.07650505421472718,
-      "temporal": 0.08056308311630489,
+      "random": 0.0776,
+      "temporal": 0.08178,
       "shared_count": 44,
-      "shared_random": 0.06936615001932096,
-      "shared_temporal": 0.067795535632986,
-      "delta": -0.001570614386334962
+      "shared_random": 0.07196,
+      "shared_temporal": 0.07005,
+      "delta": -0.00191
     }
+  ],
+  "leakage_means": [
+    0.00263,
+    -0.00249
   ],
   "d1": [
     {
       "model": "RNN",
       "length": 20,
       "params": 1153,
-      "accuracy": 0.7326,
-      "sd": 0.2106,
-      "seconds": 0.227
+      "runs": [
+        0.908,
+        0.59,
+        0.491
+      ],
+      "accuracy": 0.663,
+      "sd": 0.218,
+      "seconds": 0.07
     },
     {
       "model": "RNN",
       "length": 50,
       "params": 1153,
-      "accuracy": 0.6098,
-      "sd": 0.1778,
-      "seconds": 0.557
+      "runs": [
+        0.867,
+        0.504,
+        0.512
+      ],
+      "accuracy": 0.628,
+      "sd": 0.208,
+      "seconds": 0.151
     },
     {
       "model": "RNN",
       "length": 100,
       "params": 1153,
-      "accuracy": 0.5004,
-      "sd": 0.0085,
-      "seconds": 0.999
+      "runs": [
+        0.512,
+        0.5,
+        0.5
+      ],
+      "accuracy": 0.504,
+      "sd": 0.007,
+      "seconds": 0.296
     },
     {
       "model": "LSTM",
       "length": 20,
       "params": 4513,
-      "accuracy": 0.5043,
-      "sd": 0.0084,
-      "seconds": 0.117
+      "runs": [
+        0.507,
+        0.491,
+        0.495
+      ],
+      "accuracy": 0.497,
+      "sd": 0.008,
+      "seconds": 0.179
     },
     {
       "model": "LSTM",
       "length": 50,
       "params": 4513,
-      "accuracy": 0.5061,
-      "sd": 0.0214,
-      "seconds": 0.211
+      "runs": [
+        0.467,
+        0.516,
+        0.523
+      ],
+      "accuracy": 0.502,
+      "sd": 0.03,
+      "seconds": 0.439
     },
     {
       "model": "LSTM",
       "length": 100,
       "params": 4513,
-      "accuracy": 0.4957,
-      "sd": 0.0165,
-      "seconds": 0.392
+      "runs": [
+        0.51,
+        0.474,
+        0.5
+      ],
+      "accuracy": 0.495,
+      "sd": 0.019,
+      "seconds": 0.905
     },
     {
       "model": "GRU",
       "length": 20,
       "params": 3393,
-      "accuracy": 0.5022,
-      "sd": 0.0067,
-      "seconds": 0.387
+      "runs": [
+        0.499,
+        0.53,
+        0.495
+      ],
+      "accuracy": 0.508,
+      "sd": 0.019,
+      "seconds": 0.145
     },
     {
       "model": "GRU",
       "length": 50,
       "params": 3393,
-      "accuracy": 0.5035,
-      "sd": 0.0324,
-      "seconds": 0.857
-    },
-    {
-      "model": "GRU",
-      "length": 100,
-      "params": 3393,
+      "runs": [
+        0.462,
+        0.516,
+        0.523
+      ],
       "accuracy": 0.5,
-      "sd": 0.0104,
-      "seconds": 1.632
+      "sd": 0.033,
+      "seconds": 0.345
+    },
+    {
+      "model": "GRU",
+      "length": 100,
+      "params": 3393,
+      "runs": [
+        0.51,
+        0.479,
+        0.501
+      ],
+      "accuracy": 0.497,
+      "sd": 0.016,
+      "seconds": 0.718
     }
   ],
   "d2_error": [
     2.78e-17,
-    0.0
+    0
   ],
   "d2_gradcheck": true,
   "d3_epochs": {
     "LSTM": 16,
-    "GRU": 15
+    "GRU": 13
   },
   "d3_val": [
     {
-      "fold": 1,
-      "fit_end": 900,
-      "val_end": 1400,
       "model": "Наивный",
-      "rmse": 0.21415522694587708
-    },
-    {
       "fold": 1,
       "fit_end": 900,
       "val_end": 1400,
-      "model": "Сезонно-наивный",
-      "rmse": 0.21384404599666595
+      "rmse": 0.2142
     },
     {
-      "fold": 1,
-      "fit_end": 900,
-      "val_end": 1400,
-      "model": "МНК",
-      "rmse": 0.10040128976106644
-    },
-    {
-      "fold": 2,
-      "fit_end": 1400,
-      "val_end": 1900,
       "model": "Наивный",
-      "rmse": 0.20780222117900848
-    },
-    {
       "fold": 2,
       "fit_end": 1400,
       "val_end": 1900,
-      "model": "Сезонно-наивный",
-      "rmse": 0.21662960946559906
+      "rmse": 0.2078
     },
     {
-      "fold": 2,
-      "fit_end": 1400,
-      "val_end": 1900,
-      "model": "МНК",
-      "rmse": 0.09815837442874908
-    },
-    {
-      "fold": 3,
-      "fit_end": 1900,
-      "val_end": 2400,
       "model": "Наивный",
-      "rmse": 0.2127014398574829
-    },
-    {
       "fold": 3,
       "fit_end": 1900,
       "val_end": 2400,
+      "rmse": 0.2127
+    },
+    {
       "model": "Сезонно-наивный",
-      "rmse": 0.2147790938615799
+      "fold": 1,
+      "fit_end": 900,
+      "val_end": 1400,
+      "rmse": 0.2138
     },
     {
+      "model": "Сезонно-наивный",
+      "fold": 2,
+      "fit_end": 1400,
+      "val_end": 1900,
+      "rmse": 0.2166
+    },
+    {
+      "model": "Сезонно-наивный",
       "fold": 3,
       "fit_end": 1900,
       "val_end": 2400,
+      "rmse": 0.2148
+    },
+    {
       "model": "МНК",
-      "rmse": 0.099383145570755
-    },
-    {
       "fold": 1,
       "fit_end": 900,
       "val_end": 1400,
-      "model": "LSTM",
-      "rmse": 0.2600752313931783
+      "rmse": 0.1004
     },
     {
+      "model": "МНК",
       "fold": 2,
       "fit_end": 1400,
       "val_end": 1900,
-      "model": "LSTM",
-      "rmse": 0.2537953605254491
+      "rmse": 0.0982
     },
     {
+      "model": "МНК",
       "fold": 3,
       "fit_end": 1900,
       "val_end": 2400,
-      "model": "LSTM",
-      "rmse": 0.25801218549410504
+      "rmse": 0.0994
     },
     {
+      "model": "LSTM",
       "fold": 1,
       "fit_end": 900,
       "val_end": 1400,
-      "model": "GRU",
-      "rmse": 0.23037918408711752
+      "rmse": 0.2574
     },
     {
+      "model": "LSTM",
       "fold": 2,
       "fit_end": 1400,
       "val_end": 1900,
-      "model": "GRU",
-      "rmse": 0.22018176317214966
+      "rmse": 0.2598
     },
     {
+      "model": "LSTM",
       "fold": 3,
       "fit_end": 1900,
       "val_end": 2400,
+      "rmse": 0.2396
+    },
+    {
       "model": "GRU",
-      "rmse": 0.22660739719867706
+      "fold": 1,
+      "fit_end": 900,
+      "val_end": 1400,
+      "rmse": 0.2478
+    },
+    {
+      "model": "GRU",
+      "fold": 2,
+      "fit_end": 1400,
+      "val_end": 1900,
+      "rmse": 0.2159
+    },
+    {
+      "model": "GRU",
+      "fold": 3,
+      "fit_end": 1900,
+      "val_end": 2400,
+      "rmse": 0.231
     }
   ],
   "d3_test": [
     {
       "model": "Наивный",
-      "rmse": 0.21027886867523193,
-      "mae": 0.16978652775287628,
-      "smape": 3.2205484807491302
+      "rmse": 0.21028,
+      "mae": 0.16979,
+      "smape": 3.2205,
+      "sd": null
     },
     {
       "model": "Сезонно-наивный",
-      "rmse": 0.21497082710266113,
-      "mae": 0.172178253531456,
-      "smape": 3.3029448240995407
+      "rmse": 0.21497,
+      "mae": 0.17218,
+      "smape": 3.3029,
+      "sd": null
     },
     {
       "model": "МНК",
-      "rmse": 0.0990934893488884,
-      "mae": 0.07894083857536316,
-      "smape": 1.5005460940301418
+      "rmse": 0.09909,
+      "mae": 0.07894,
+      "smape": 1.5005,
+      "sd": null
     },
     {
       "model": "LSTM",
-      "rmse": 0.2774243652820587,
-      "mae": 0.2246256172657013,
-      "smape": 4.112311204274495
+      "rmse": 0.25986,
+      "mae": 0.20782,
+      "smape": 3.7912,
+      "sd": 0.02345
     },
     {
       "model": "GRU",
-      "rmse": 0.22344732284545898,
-      "mae": 0.18058902521928152,
-      "smape": 3.3686681340138116
+      "rmse": 0.23277,
+      "mae": 0.18931,
+      "smape": 3.537,
+      "sd": 0.02407
     }
   ],
+  "noise_rmse": 0.0991,
   "d5": [
     {
       "init": "Стандартная",
       "seed": 7,
-      "accuracy": 0.5104166865348816,
-      "gate": 0.49847593903541565
+      "accuracy": 0.5104,
+      "gate": 0.5002
     },
     {
       "init": "Стандартная",
       "seed": 19,
-      "accuracy": 0.4778645932674408,
-      "gate": 0.4983528256416321
+      "accuracy": 0.474,
+      "gate": 0.4987
     },
     {
       "init": "Стандартная",
       "seed": 41,
-      "accuracy": 0.4986979067325592,
-      "gate": 0.5062012672424316
+      "accuracy": 0.5,
+      "gate": 0.5083
     },
     {
-      "init": "Входное смещение = 1",
+      "init": "Смещение 1",
       "seed": 7,
-      "accuracy": 0.5104166865348816,
-      "gate": 0.7248339653015137
+      "accuracy": 0.4896,
+      "gate": 0.7263
     },
     {
-      "init": "Входное смещение = 1",
+      "init": "Смещение 1",
       "seed": 19,
-      "accuracy": 0.4934895932674408,
-      "gate": 0.7261140942573547
+      "accuracy": 0.5052,
+      "gate": 0.7288
     },
     {
-      "init": "Входное смещение = 1",
+      "init": "Смещение 1",
       "seed": 41,
-      "accuracy": 0.4986979067325592,
-      "gate": 0.7290537357330322
+      "accuracy": 0.5143,
+      "gate": 0.7287
     }
   ],
-  "d5_delta": 0.005208333333333315
+  "d5_means": [
+    {
+      "accuracy": 0.4948,
+      "gate": 0.5024
+    },
+    {
+      "accuracy": 0.503,
+      "gate": 0.728
+    }
+  ],
+  "d5_delta": 0.0082
 }
